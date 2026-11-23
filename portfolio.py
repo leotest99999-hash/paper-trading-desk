@@ -1,8 +1,10 @@
 """
-Virtual Portfolio & Institutional Risk Management Engine.
-Emulates realistic 0.075% exchange fees, slippage, volatility-adjusted position sizing,
-partial scale-out at +2R, fee-adjusted breakeven stop (+0.20%), Chandelier trailing stops,
-manual trade controls, -3.0% daily circuit breaker, and atomic state/settings persistence.
+Multi-Bot Paper Incubation Portfolio & Edge-Decay Kill-Switch Engine (Rules #2 & #4).
+Manages a shared cash-backed $1,000 Paper Wallet across graduated uncorrelated Crypto & Stock bots:
+  - Volatility-adjusted ATR sizing with single-asset caps (25% Stock, 30-35% Crypto/ETF) & zero Martingale.
+  - Realistic fee + slippage deductions and gap-through-stop fills.
+  - Individual Bot Quarantine when live drawdown exceeds 1.5x Out-of-Sample Max Drawdown (or PF < 0.80 over 12+ trades).
+  - Global Portfolio Kill-Switch (-12% from peak) and Daily Circuit Breaker (-3.5% UTC day).
 """
 from __future__ import annotations
 
@@ -15,40 +17,44 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 import config
-from indicators import calculate_trade_levels
+from risk_engine import compute_position_size
 
-
-REASON_PLAIN_LABELS = {
-    "TAKE_PROFIT_3R": "Hit Full Profit Goal (+3R)",
-    "TRAILING_STOP": "Locked-In Profit (Trailing Stop)",
-    "BREAKEVEN_STOP": "Breakeven Shield Locked (+Profit)",
-    "STOP_LOSS": "Safety Stop-Loss Hit (-1R)",
-    "MANUAL_CLOSE": "Closed Manually by You",
-    "MANUAL_EXIT": "Closed Manually by You",
-    "SYMBOL_SWITCH": "Closed on Coin Switch",
+REASON_LABELS = {
+    "STOP_LOSS": "Initial ATR Stop-Loss Hit",
+    "GAP_STOP_LOSS": "Overnight Gap Stop-Loss Fill",
+    "TRAILING_STOP": "ATR Chandelier Trailing Stop Locked Profit",
+    "GAP_TRAIL_STOP": "Gap Trailing Stop Fill",
+    "TAKE_PROFIT": "Target Reached",
+    "SIGNAL_EXIT": "Strategy Exit Rule (Closed Bar -> Next Open)",
+    "TIME_STOP": "Max Hold Time-Stop Reached",
+    "MANUAL_CLOSE": "Closed Manually by Operator",
+    "BOT_QUARANTINED": "Auto-Closed: Bot Edge-Decay Kill-Switch",
+    "GLOBAL_KILL_SWITCH": "Auto-Closed: Global -12% Portfolio Kill-Switch",
 }
 
 
-class VirtualPortfolio:
+class MultiBotPortfolio:
+    SCHEMA_VERSION = 2
+
     def __init__(self, state_file: Optional[Path] = config.STATE_FILE, auto_load: bool = True):
         self._lock = threading.RLock()
         self.state_file = state_file
-        self.initial_balance = float(config.INITIAL_BALANCE_USDT)
-        self.cash_balance = float(config.INITIAL_BALANCE_USDT)
-        self.day_start_equity = float(config.INITIAL_BALANCE_USDT)
+        self.initial_balance = float(config.INITIAL_BALANCE_USD)
+        self.cash_balance = float(config.INITIAL_BALANCE_USD)
+        self.peak_equity = float(config.INITIAL_BALANCE_USD)
+        self.day_start_equity = float(config.INITIAL_BALANCE_USD)
         self.current_utc_day = self._utc_day_str()
         self.total_fees_paid = 0.0
+        self.global_kill_switch = False
 
-        # Persisted Bot & Risk Settings (Default to BALANCED + Auto-Rotate ON for overnight AFK)
         self.risk_profile = "BALANCED"
         self.risk_per_trade_pct = float(config.RISK_PROFILES["BALANCED"]["risk_per_trade_pct"])
-        self.max_position_pct = float(config.RISK_PROFILES["BALANCED"]["max_position_pct"])
-        self.saved_symbol = config.DEFAULT_SYMBOL
-        self.saved_timeframe = config.DEFAULT_TIMEFRAME
-        self.saved_autonomous_enabled = True
-        self.saved_auto_rotate_coins = True
+        self.max_open_positions = int(config.RISK_PROFILES["BALANCED"]["max_open_positions"])
+        self.autonomous_enabled = True
+        self.selected_bot_id: Optional[str] = None
 
-        self.position: Optional[Dict[str, Any]] = None
+        self.positions: Dict[str, Dict[str, Any]] = {}
+        self.bot_stats: Dict[str, Dict[str, Any]] = {}
         self.trade_history: List[Dict[str, Any]] = []
         self.chart_markers: List[Dict[str, Any]] = []
         self.equity_history: List[Dict[str, Any]] = [
@@ -62,6 +68,39 @@ class VirtualPortfolio:
     def _utc_day_str() -> str:
         return datetime.now(timezone.utc).strftime("%Y-%m-%d")
 
+    def register_roster_bots(self, roster: List[Dict[str, Any]]) -> None:
+        with self._lock:
+            for b in roster:
+                bid = b["bot_id"]
+                if bid not in self.bot_stats:
+                    self.bot_stats[bid] = {
+                        "bot_id": bid,
+                        "symbol": b["symbol"],
+                        "timeframe": b["timeframe"],
+                        "strategy_id": b["strategy_id"],
+                        "strategy_name": b["strategy_name"],
+                        "strategy_family": b["strategy_family"],
+                        "enabled": True,
+                        "quarantined": False,
+                        "quarantine_reason": "",
+                        "realized_pnl": 0.0,
+                        "peak_pnl": 0.0,
+                        "max_live_dd_pct": 0.0,
+                        "kill_dd_limit_pct": float(b.get("kill_dd_limit_pct", config.BOT_MIN_KILL_DD_PCT)),
+                        "trades": 0,
+                        "wins": 0,
+                        "losses": 0,
+                        "gross_win": 0.0,
+                        "gross_loss": 0.0,
+                    }
+                else:
+                    self.bot_stats[bid]["kill_dd_limit_pct"] = float(
+                        b.get("kill_dd_limit_pct", self.bot_stats[bid].get("kill_dd_limit_pct", config.BOT_MIN_KILL_DD_PCT))
+                    )
+            if not self.selected_bot_id and roster:
+                self.selected_bot_id = roster[0]["bot_id"]
+            self.save_state()
+
     def set_risk_profile(self, profile_name: str) -> Dict[str, Any]:
         with self._lock:
             key = str(profile_name or "BALANCED").upper()
@@ -70,575 +109,442 @@ class VirtualPortfolio:
             prof = config.RISK_PROFILES[key]
             self.risk_profile = key
             self.risk_per_trade_pct = float(prof["risk_per_trade_pct"])
-            self.max_position_pct = float(prof["max_position_pct"])
+            self.max_open_positions = int(prof["max_open_positions"])
             self.save_state()
             return prof
 
-    def update_bot_preferences(
-        self,
-        symbol: Optional[str] = None,
-        timeframe: Optional[str] = None,
-        autonomous_enabled: Optional[bool] = None,
-        auto_rotate_coins: Optional[bool] = None,
-    ) -> None:
+    def toggle_bot_enabled(self, bot_id: str) -> Optional[Dict[str, Any]]:
         with self._lock:
-            if symbol is not None:
-                self.saved_symbol = symbol.upper()
-            if timeframe is not None:
-                self.saved_timeframe = timeframe.lower()
-            if autonomous_enabled is not None:
-                self.saved_autonomous_enabled = bool(autonomous_enabled)
-            if auto_rotate_coins is not None:
-                self.saved_auto_rotate_coins = bool(auto_rotate_coins)
+            st = self.bot_stats.get(bot_id)
+            if not st:
+                return None
+            if st["quarantined"]:
+                st["quarantined"] = False
+                st["quarantine_reason"] = ""
+                st["enabled"] = True
+            else:
+                st["enabled"] = not st["enabled"]
             self.save_state()
+            return dict(st)
 
-    def _check_daily_rollover(self, current_equity: float) -> None:
+    def get_total_equity(self, live_prices: Optional[Dict[str, float]] = None) -> float:
+        with self._lock:
+            mtm_positions = 0.0
+            for pos in self.positions.values():
+                sym = pos["symbol"]
+                asset = config.ASSETS[sym]
+                px = float((live_prices or {}).get(sym, pos.get("current_price", pos["entry_price"])))
+                mtm_positions += float(pos["qty"]) * px * (1.0 - asset.fee_rate)
+            return round(self.cash_balance + mtm_positions, 2)
+
+    def _check_daily_rollover(self, current_eq: float) -> None:
         today = self._utc_day_str()
         if today != self.current_utc_day:
             self.current_utc_day = today
-            self.day_start_equity = current_equity
+            self.day_start_equity = current_eq
 
-    def get_total_equity(self, mark_price: Optional[float] = None) -> float:
+    def get_risk_telemetry(self, live_prices: Optional[Dict[str, float]] = None) -> Dict[str, Any]:
         with self._lock:
-            if self.position is None:
-                return round(self.cash_balance, 2)
-
-            price = float(mark_price if mark_price is not None else self.position.get("current_price", self.position["entry_price"]))
-            side = self.position["side"]
-            qty = float(self.position["qty"])
-            entry = float(self.position["entry_price"])
-            locked = float(self.position["margin_locked"])
-
-            if side == "LONG":
-                unrealized = (price - entry) * qty
-            else:
-                unrealized = (entry - price) * qty
-
-            return round(self.cash_balance + locked + unrealized, 2)
-
-    def get_daily_pnl(self, mark_price: Optional[float] = None) -> Dict[str, Any]:
-        with self._lock:
-            eq = self.get_total_equity(mark_price)
+            eq = self.get_total_equity(live_prices)
+            if eq > self.peak_equity:
+                self.peak_equity = eq
             self._check_daily_rollover(eq)
-            pnl_usd = eq - self.day_start_equity
-            pnl_pct = (pnl_usd / self.day_start_equity) * 100.0 if self.day_start_equity > 0 else 0.0
+
+            daily_usd = eq - self.day_start_equity
+            daily_pct = (daily_usd / self.day_start_equity) * 100.0 if self.day_start_equity > 0 else 0.0
+            dd_from_peak_pct = ((eq - self.peak_equity) / self.peak_equity) * 100.0 if self.peak_equity > 0 else 0.0
+
+            daily_tripped = (daily_pct / 100.0) <= config.DAILY_CIRCUIT_BREAKER_PCT
+            if (dd_from_peak_pct / 100.0) <= config.PORTFOLIO_KILL_SWITCH_DD_PCT:
+                self.global_kill_switch = True
+
+            deployed_cash = sum(float(p["notional_usd"]) for p in self.positions.values())
+            exposure_pct = (deployed_cash / max(eq, 1.0)) * 100.0
+
             return {
-                "daily_pnl_usd": round(pnl_usd, 2),
-                "daily_pnl_pct": round(pnl_pct, 2),
-                "circuit_breaker_tripped": (pnl_pct / 100.0) <= config.DAILY_CIRCUIT_BREAKER_PCT,
+                "total_equity": eq,
+                "peak_equity": round(self.peak_equity, 2),
+                "drawdown_from_peak_pct": round(dd_from_peak_pct, 2),
+                "daily_pnl_usd": round(daily_usd, 2),
+                "daily_pnl_pct": round(daily_pct, 2),
+                "daily_circuit_breaker_tripped": daily_tripped,
+                "global_kill_switch_tripped": self.global_kill_switch,
+                "exposure_pct": round(exposure_pct, 1),
             }
 
-    def can_open_trade(self, mark_price: Optional[float] = None) -> tuple[bool, str]:
+    def can_open_for_bot(self, bot_id: str, symbol: str, live_prices: Optional[Dict[str, float]] = None) -> tuple[bool, str]:
         with self._lock:
-            if self.position is not None:
-                return False, "Already in an active trade (max 1 trade at a time for safety)."
-            daily = self.get_daily_pnl(mark_price)
-            if daily["circuit_breaker_tripped"]:
-                return False, f"Daily Safety Brake triggered ({daily['daily_pnl_pct']:.2f}% <= {config.DAILY_CIRCUIT_BREAKER_PCT * 100:.1f}%). Paused until 00:00 UTC."
-            if self.cash_balance < 25.0:
-                return False, "Insufficient free cash balance."
+            if not self.autonomous_enabled:
+                return False, "Paper Autopilot is paused."
+            tele = self.get_risk_telemetry(live_prices)
+            if tele["global_kill_switch_tripped"]:
+                return False, f"Global Portfolio Kill-Switch active ({tele['drawdown_from_peak_pct']:.2f}% <= {config.PORTFOLIO_KILL_SWITCH_DD_PCT * 100:.1f}%)."
+            if tele["daily_circuit_breaker_tripped"]:
+                return False, f"Daily Circuit Breaker active ({tele['daily_pnl_pct']:.2f}% today)."
+
+            st = self.bot_stats.get(bot_id)
+            if st and st.get("quarantined"):
+                return False, f"Bot quarantined: {st.get('quarantine_reason', 'Edge decay')}"
+            if st and not st.get("enabled", True):
+                return False, "Bot slot disabled by user."
+
+            if bot_id in self.positions:
+                return False, "Bot already holds an open position."
+            if any(p["symbol"] == symbol for p in self.positions.values()):
+                return False, f"Another active bot already holds {symbol} (anti-correlation guard)."
+            if len(self.positions) >= self.max_open_positions:
+                return False, f"Max simultaneous positions reached ({self.max_open_positions})."
+            if (tele["exposure_pct"] / 100.0) >= config.MAX_TOTAL_EXPOSURE_PCT:
+                return False, "Max cash exposure cap reached."
+            if self.cash_balance < config.MIN_NOTIONAL_USD:
+                return False, "Insufficient free cash."
             return True, "Ready"
-
-    def calculate_position_size(self, entry_price: float, stop_loss: float) -> Dict[str, float]:
-        """
-        Volatility-adjusted position sizing (USDT-M Perpetuals):
-        Risks `self.risk_per_trade_pct` of total equity ($10 on $1,000) based on stop distance + 0.15% round-trip fee,
-        allowing up to `self.max_position_pct` (2.5x on Balanced) notional while locking at most 50% of cash as margin.
-        """
-        with self._lock:
-            equity = self.get_total_equity(entry_price)
-            stop_dist_pct = abs(entry_price - stop_loss) / max(entry_price, 1e-9)
-            effective_loss_pct = stop_dist_pct + (2.0 * config.EXCHANGE_FEE_RATE)
-
-            target_risk_usd = equity * self.risk_per_trade_pct
-            ideal_notional = target_risk_usd / max(effective_loss_pct, 1e-6)
-
-            max_notional = equity * self.max_position_pct
-            min_notional = min(max_notional, equity * config.MIN_POSITION_PCT)
-            notional_usd = max(min_notional, min(max_notional, ideal_notional))
-            margin_locked = min(notional_usd, self.cash_balance * config.MAX_MARGIN_LOCK_PCT)
-
-            qty = notional_usd / max(entry_price, 1e-9)
-            entry_fee = notional_usd * config.EXCHANGE_FEE_RATE
-            actual_risk_usd = notional_usd * effective_loss_pct
-
-            return {
-                "notional_usd": round(float(notional_usd), 2),
-                "margin_locked": round(float(margin_locked), 2),
-                "qty": float(qty),
-                "entry_fee": round(float(entry_fee), 4),
-                "actual_risk_usd": round(float(actual_risk_usd), 2),
-            }
-
-    @staticmethod
-    def _sanitize_levels(
-        fill_price: float,
-        atr_val: float,
-        side: str,
-        stop_loss: Optional[float],
-        take_profit: Optional[float],
-    ) -> Dict[str, float]:
-        """
-        Ensures any AI-suggested stop_loss or take_profit is strictly on the valid side of fill_price,
-        never stretches beyond 1.35x of the standard ATR risk distance, and preserves 1:3 R:R geometry.
-        """
-        base = calculate_trade_levels(fill_price, atr_val, side)
-        min_dist = fill_price * config.MIN_STOP_DISTANCE_PCT
-        max_dist = max(base["risk_distance"] * 1.35, min_dist * 1.5)
-
-        if side == "LONG":
-            if stop_loss is not None and min_dist <= (fill_price - float(stop_loss)) <= max_dist:
-                final_sl = float(stop_loss)
-            else:
-                final_sl = base["stop_loss"]
-            risk_dist = abs(fill_price - final_sl)
-            scale_2r = fill_price + (2.0 * risk_dist)
-            if take_profit is not None and scale_2r < float(take_profit) <= (fill_price + 3.6 * risk_dist):
-                final_tp = float(take_profit)
-            else:
-                final_tp = fill_price + (3.0 * risk_dist)
-        else:
-            if stop_loss is not None and min_dist <= (float(stop_loss) - fill_price) <= max_dist:
-                final_sl = float(stop_loss)
-            else:
-                final_sl = base["stop_loss"]
-            risk_dist = abs(final_sl - fill_price)
-            scale_2r = fill_price - (2.0 * risk_dist)
-            if take_profit is not None and (fill_price - 3.6 * risk_dist) <= float(take_profit) < scale_2r and float(take_profit) > 0:
-                final_tp = float(take_profit)
-            else:
-                final_tp = fill_price - (3.0 * risk_dist)
-
-        return {
-            "stop_loss": round(final_sl, 4),
-            "scale_out_2r": round(scale_2r, 4),
-            "take_profit_3r": round(final_tp, 4),
-            "breakeven_stop": base["breakeven_stop"],
-        }
-
-    @staticmethod
-    def _compute_progress_pct(side: str, price: float, sl: float, tp: float) -> float:
-        """Computes 0-100% progress between initial Stop-Loss (0%) and 3R Take-Profit (100%)."""
-        total_span = abs(tp - sl)
-        if total_span <= 1e-9:
-            return 25.0
-        if side == "LONG":
-            raw = ((price - sl) / total_span) * 100.0
-        else:
-            raw = ((sl - price) / total_span) * 100.0
-        return round(max(0.0, min(100.0, raw)), 1)
 
     def open_position(
         self,
+        bot_id: str,
         symbol: str,
-        side: str,
-        market_price: float,
+        timeframe: str,
+        strategy_id: str,
+        strategy_name: str,
+        market_open_price: float,
         atr_val: float,
-        candle_time: Optional[int] = None,
-        stop_loss: Optional[float] = None,
-        take_profit: Optional[float] = None,
-        ai_confidence: int = 85,
-        ai_reason: str = "",
+        stop_atr_mult: float = 2.2,
+        trail_atr_mult: float = 3.2,
+        max_hold_bars: int = 0,
+        bar_time: Optional[int] = None,
+        live_prices: Optional[Dict[str, float]] = None,
+        allow_manual_override: bool = False,
     ) -> Optional[Dict[str, Any]]:
         with self._lock:
-            can_open, _ = self.can_open_trade(market_price)
-            if not can_open:
+            if not allow_manual_override:
+                ok, _ = self.can_open_for_bot(bot_id, symbol, live_prices=live_prices)
+                if not ok:
+                    return None
+            else:
+                if bot_id in self.positions or self.global_kill_switch:
+                    return None
+
+            sym = symbol.upper()
+            asset = config.ASSETS[sym]
+            fill_price = market_open_price * (1.0 + asset.slippage_rate)
+            atr_clean = max(atr_val, fill_price * 0.002)
+            init_stop = fill_price - (stop_atr_mult * atr_clean)
+
+            eq = self.get_total_equity(live_prices)
+            sizing = compute_position_size(
+                equity=eq,
+                available_cash=self.cash_balance,
+                entry_price=fill_price,
+                stop_loss=init_stop,
+                asset=asset,
+                risk_per_trade_pct=self.risk_per_trade_pct,
+            )
+            if sizing["qty"] <= 0:
                 return None
 
-            side = side.upper()
-            fill_price = market_price * (1.0 + config.SLIPPAGE_RATE if side == "LONG" else 1.0 - config.SLIPPAGE_RATE)
-            sanitized = self._sanitize_levels(fill_price, atr_val, side, stop_loss, take_profit)
-
-            final_sl = sanitized["stop_loss"]
-            final_tp = sanitized["take_profit_3r"]
-            scale_2r = sanitized["scale_out_2r"]
-            breakeven_sl = sanitized["breakeven_stop"]
-
-            sizing = self.calculate_position_size(fill_price, final_sl)
-            notional_usd = sizing["notional_usd"]
-            margin_locked = sizing["margin_locked"]
-            entry_fee = sizing["entry_fee"]
-            qty = sizing["qty"]
-
-            if self.cash_balance < (margin_locked + entry_fee):
+            total_cost = sizing["notional_usd"] + sizing["entry_fee"]
+            if self.cash_balance < total_cost:
                 return None
 
-            self.cash_balance -= (margin_locked + entry_fee)
-            self.total_fees_paid += entry_fee
-            now_ts = int(candle_time or time.time())
-            risk_usd = max(sizing["actual_risk_usd"], 1.0)
+            self.cash_balance -= total_cost
+            self.total_fees_paid += sizing["entry_fee"]
+            now_ts = int(bar_time or time.time())
 
-            self.position = {
+            pos = {
                 "id": f"TRD-{int(time.time() * 1000) % 1000000}",
-                "symbol": symbol.upper(),
-                "side": side,
-                "side_plain": "BUY (Betting Price Goes Up)" if side == "LONG" else "SELL / SHORT (Betting Price Goes Down)",
+                "bot_id": bot_id,
+                "symbol": sym,
+                "asset_label": asset.label,
+                "asset_class": asset.asset_class,
+                "timeframe": timeframe,
+                "strategy_id": strategy_id,
+                "strategy_name": strategy_name,
+                "side": "LONG",
                 "entry_time": now_ts,
                 "opened_wall_ts": int(time.time()),
-                "entry_timestamp_iso": datetime.now(timezone.utc).strftime("%H:%M:%S UTC"),
                 "entry_price": round(fill_price, 4),
                 "current_price": round(fill_price, 4),
-                "initial_qty": qty,
-                "qty": qty,
-                "initial_notional": notional_usd,
-                "margin_locked": margin_locked,
-                "stop_loss": final_sl,
-                "initial_stop_loss": final_sl,
-                "scale_out_2r": scale_2r,
-                "take_profit_3r": final_tp,
-                "breakeven_stop": breakeven_sl,
-                "breakeven_locked": False,
-                "atr_at_entry": round(float(atr_val), 4),
-                "extreme_price": round(fill_price, 4),
-                "scaled_out": False,
-                "banked_pnl": 0.0,
-                "realized_pnl": -entry_fee,
-                "fees_paid": entry_fee,
-                "initial_dollar_risk": risk_usd,
-                "target_dollar_reward": round(risk_usd * 3.0, 2),
-                "unrealized_pnl": 0.0,
+                "qty": sizing["qty"],
+                "notional_usd": sizing["notional_usd"],
+                "entry_fee": sizing["entry_fee"],
+                "risk_usd": sizing["risk_usd"],
+                "stop_loss": round(init_stop, 4),
+                "initial_stop_loss": round(init_stop, 4),
+                "highest_close": round(fill_price, 4),
+                "atr_at_entry": round(atr_clean, 4),
+                "trail_atr_mult": trail_atr_mult,
+                "max_hold_bars": int(max_hold_bars),
+                "bars_held": 0,
+                "last_closed_bar_seen": now_ts,
+                "unrealized_pnl": round(-sizing["entry_fee"], 2),
                 "unrealized_pnl_pct": 0.0,
-                "total_trade_pnl": round(-entry_fee, 2),
-                "current_r_multiple": 0.0,
-                "progress_pct": 25.0,
-                "ai_confidence": ai_confidence,
-                "ai_reason": ai_reason,
+                "r_multiple": 0.0,
             }
+            self.positions[bot_id] = pos
 
             self.chart_markers.append({
-                "symbol": symbol.upper(),
+                "bot_id": bot_id,
+                "symbol": sym,
                 "time": now_ts,
-                "position": "belowBar" if side == "LONG" else "aboveBar",
-                "color": "#10b981" if side == "LONG" else "#f43f5e",
-                "shape": "arrowUp" if side == "LONG" else "arrowDown",
-                "text": f"{'BUY' if side == 'LONG' else 'SHORT'} @ ${fill_price:.2f}",
+                "position": "belowBar",
+                "color": "#10b981",
+                "shape": "arrowUp",
+                "text": f"BUY @ ${fill_price:,.2f}",
             })
-            self.chart_markers = self.chart_markers[-80:]
-            self.save_state()
-            return dict(self.position)
-
-    def on_price_tick(
-        self,
-        price: float,
-        atr_val: Optional[float] = None,
-        ema_21: Optional[float] = None,
-        candle_time: Optional[int] = None,
-    ) -> Optional[Dict[str, Any]]:
-        """
-        Evaluates open position on every sub-second WebSocket tick:
-          1. Updates unrealized PnL, total trade PnL, progress bar, and R-multiple
-          2. Triggers Hard Stop-Loss or Trailing Stop
-          3. Triggers +2.0R 50% Partial Scale-Out & moves SL to Fee-Adjusted Breakeven (+0.20%)
-          4. Updates Chandelier Trailing Stop once in Runner mode
-          5. Triggers +3.0R Final Take-Profit
-        """
-        with self._lock:
-            if self.position is None:
-                return None
-
-            pos = self.position
-            side = pos["side"]
-            entry = float(pos["entry_price"])
-            qty = float(pos["qty"])
-            atr = float(atr_val if atr_val and atr_val > 0 else pos.get("atr_at_entry", entry * 0.004))
-
-            pos["current_price"] = round(price, 4)
-
-            if side == "LONG":
-                pos["extreme_price"] = round(max(float(pos["extreme_price"]), price), 4)
-                unrealized = (price - entry) * qty
-            else:
-                pos["extreme_price"] = round(min(float(pos["extreme_price"]), price), 4)
-                unrealized = (entry - price) * qty
-
-            total_open_net = float(pos["realized_pnl"]) + unrealized
-            pos["unrealized_pnl"] = round(unrealized, 2)
-            pos["unrealized_pnl_pct"] = round((unrealized / max(float(pos["margin_locked"]), 1e-9)) * 100.0, 2)
-            pos["total_trade_pnl"] = round(total_open_net, 2)
-            pos["current_r_multiple"] = round(total_open_net / max(float(pos["initial_dollar_risk"]), 1e-9), 2)
-            pos["progress_pct"] = self._compute_progress_pct(
-                side, price, float(pos["initial_stop_loss"]), float(pos["take_profit_3r"])
-            )
-
-            # 1. Check Stop-Loss / Breakeven Shield / Trailing Stop
-            if side == "LONG" and price <= float(pos["stop_loss"]):
-                reason = "TRAILING_STOP" if pos["scaled_out"] else ("BREAKEVEN_STOP" if pos.get("breakeven_locked") else "STOP_LOSS")
-                return self.close_position(price, reason=reason, candle_time=candle_time)
-            if side == "SHORT" and price >= float(pos["stop_loss"]):
-                reason = "TRAILING_STOP" if pos["scaled_out"] else ("BREAKEVEN_STOP" if pos.get("breakeven_locked") else "STOP_LOSS")
-                return self.close_position(price, reason=reason, candle_time=candle_time)
-
-            # 1B. Automatic +1.2R Breakeven Shield (protects winning trades in slow weekend markets)
-            risk_1r = abs(entry - float(pos.get("initial_stop_loss", pos["stop_loss"])))
-            if not pos.get("breakeven_locked") and risk_1r > 0:
-                hit_be_shield = (side == "LONG" and price >= entry + (config.AUTO_BREAKEVEN_R_TRIGGER * risk_1r)) or (
-                    side == "SHORT" and price <= entry - (config.AUTO_BREAKEVEN_R_TRIGGER * risk_1r)
-                )
-                if hit_be_shield:
-                    if side == "LONG":
-                        pos["stop_loss"] = round(max(float(pos["stop_loss"]), float(pos["breakeven_stop"])), 4)
-                    else:
-                        pos["stop_loss"] = round(min(float(pos["stop_loss"]), float(pos["breakeven_stop"])), 4)
-                    pos["breakeven_locked"] = True
-                    self.save_state()
-
-            # 2. Check +2.0R Partial Scale-Out (50% position close + Breakeven Stop)
-            if not pos["scaled_out"]:
-                hit_2r = (side == "LONG" and price >= float(pos["scale_out_2r"])) or (
-                    side == "SHORT" and price <= float(pos["scale_out_2r"])
-                )
-                if hit_2r:
-                    self._execute_partial_scale_out(price, candle_time=candle_time)
-
-            # 3. Update Chandelier Trailing Stop if already scaled out at 2R
-            if self.position is not None and self.position["scaled_out"]:
-                if side == "LONG":
-                    chandelier = float(self.position["extreme_price"]) - (config.CHANDELIER_ATR_MULT * atr)
-                    candidates = [float(self.position["stop_loss"]), float(self.position["breakeven_stop"]), chandelier]
-                    if ema_21 is not None and price > ema_21:
-                        candidates.append(float(ema_21))
-                    self.position["stop_loss"] = round(max(candidates), 4)
-                else:
-                    chandelier = float(self.position["extreme_price"]) + (config.CHANDELIER_ATR_MULT * atr)
-                    candidates = [float(self.position["stop_loss"]), float(self.position["breakeven_stop"]), chandelier]
-                    if ema_21 is not None and price < ema_21:
-                        candidates.append(float(ema_21))
-                    self.position["stop_loss"] = round(min(candidates), 4)
-
-            # 4. Check +3.0R Final Take-Profit
-            if self.position is not None:
-                if side == "LONG" and price >= float(self.position["take_profit_3r"]):
-                    return self.close_position(price, reason="TAKE_PROFIT_3R", candle_time=candle_time)
-                if side == "SHORT" and price <= float(self.position["take_profit_3r"]):
-                    return self.close_position(price, reason="TAKE_PROFIT_3R", candle_time=candle_time)
-
-            return None
-
-    def move_stop_to_breakeven(self) -> Optional[Dict[str, Any]]:
-        """Moves the active position's Stop-Loss to Fee-Adjusted Breakeven (+0.20%) on user command."""
-        with self._lock:
-            if self.position is None:
-                return None
-            pos = self.position
-            side = pos["side"]
-            be_stop = float(pos["breakeven_stop"])
-            if side == "LONG":
-                pos["stop_loss"] = round(max(float(pos["stop_loss"]), be_stop), 4)
-            else:
-                pos["stop_loss"] = round(min(float(pos["stop_loss"]), be_stop), 4)
-            pos["breakeven_locked"] = True
+            self.chart_markers = self.chart_markers[-120:]
             self.save_state()
             return dict(pos)
 
-    def manual_scale_out_half(self, market_price: float, candle_time: Optional[int] = None) -> Optional[Dict[str, Any]]:
-        """Allows the operator to manually bank 50% of the open trade and lock breakeven stop."""
+    def on_market_update(
+        self,
+        bot_id: str,
+        bar_open: float,
+        bar_high: float,
+        bar_low: float,
+        bar_close: float,
+        bar_time: int,
+        bar_closed: bool,
+        atr_val: float,
+        exit_signal_on_closed_bar: bool = False,
+        live_prices: Optional[Dict[str, float]] = None,
+    ) -> Optional[Dict[str, Any]]:
+        """
+        Updates an open position with live/bar data:
+          - Enforces Gap-Open Stop-Loss & Intrabar Stop-Loss immediately.
+          - On newly closed bars, ratchets Chandelier ATR trailing stop and evaluates Strategy / Time-Stop exits.
+          - Enforces Global & Bot-Level Edge-Decay Kill-Switches.
+        """
         with self._lock:
-            if self.position is None or self.position.get("scaled_out"):
+            pos = self.positions.get(bot_id)
+            if pos is None:
                 return None
-            self._execute_partial_scale_out(market_price, candle_time=candle_time)
-            return dict(self.position) if self.position else None
 
-    def _execute_partial_scale_out(self, market_price: float, candle_time: Optional[int] = None) -> None:
-        with self._lock:
-            if self.position is None or self.position["scaled_out"]:
-                return
+            sym = pos["symbol"]
+            asset = config.ASSETS[sym]
+            pos["current_price"] = round(bar_close, 4)
 
-            pos = self.position
-            side = pos["side"]
-            fill_price = market_price * (1.0 - config.SLIPPAGE_RATE if side == "LONG" else 1.0 + config.SLIPPAGE_RATE)
-            qty_close = float(pos["qty"]) * config.PARTIAL_SCALE_OUT_FRACTION
-            notional = qty_close * fill_price
-            fee = notional * config.EXCHANGE_FEE_RATE
+            est_exit_fee = pos["qty"] * bar_close * asset.fee_rate
+            net_open = (bar_close - pos["entry_price"]) * pos["qty"] - pos["entry_fee"] - est_exit_fee
+            pos["unrealized_pnl"] = round(net_open, 2)
+            pos["unrealized_pnl_pct"] = round((net_open / max(pos["notional_usd"], 1e-9)) * 100.0, 2)
+            pos["r_multiple"] = round(net_open / max(pos["risk_usd"], 1e-9), 2)
 
-            if side == "LONG":
-                gross = (fill_price - float(pos["entry_price"])) * qty_close
-                new_sl = max(float(pos["stop_loss"]), float(pos["breakeven_stop"]))
-            else:
-                gross = (float(pos["entry_price"]) - fill_price) * qty_close
-                new_sl = min(float(pos["stop_loss"]), float(pos["breakeven_stop"]))
+            is_new_bar_after_entry = bar_time > int(pos["entry_time"])
+            if is_new_bar_after_entry and bar_open <= float(pos["stop_loss"]):
+                reason = "GAP_STOP_LOSS" if pos["stop_loss"] <= pos["initial_stop_loss"] else "GAP_TRAIL_STOP"
+                return self.close_position(bot_id, bar_open, reason=reason, bar_time=bar_time)
 
-            margin_released = float(pos["margin_locked"]) * config.PARTIAL_SCALE_OUT_FRACTION
-            net_banked = gross - fee
-            self.cash_balance += margin_released + net_banked
-            self.total_fees_paid += fee
+            if bar_low <= float(pos["stop_loss"]):
+                reason = "STOP_LOSS" if pos["stop_loss"] <= pos["initial_stop_loss"] else "TRAILING_STOP"
+                return self.close_position(bot_id, float(pos["stop_loss"]), reason=reason, bar_time=bar_time)
 
-            pos["qty"] = float(pos["qty"]) - qty_close
-            pos["margin_locked"] = round(float(pos["margin_locked"]) - margin_released, 2)
-            pos["banked_pnl"] = round(float(pos.get("banked_pnl", 0.0)) + net_banked, 2)
-            pos["realized_pnl"] = round(float(pos["realized_pnl"]) + net_banked, 4)
-            pos["fees_paid"] = round(float(pos["fees_paid"]) + fee, 4)
-            pos["scaled_out"] = True
-            pos["stop_loss"] = round(new_sl, 4)
+            # Check Global Portfolio Kill-Switch
+            tele = self.get_risk_telemetry(live_prices)
+            if tele["global_kill_switch_tripped"]:
+                return self.close_position(bot_id, bar_close, reason="GLOBAL_KILL_SWITCH", bar_time=bar_time)
 
-            now_ts = int(candle_time or time.time())
-            self.chart_markers.append({
-                "symbol": pos["symbol"],
-                "time": now_ts,
-                "position": "aboveBar" if side == "LONG" else "belowBar",
-                "color": "#38bdf8",
-                "shape": "circle",
-                "text": f"50% Banked @ ${fill_price:.2f}",
-            })
-            self.chart_markers = self.chart_markers[-80:]
-            self.save_state()
+            # Check Closed-Candle Trailing Ratchet & Strategy Exit
+            if bar_closed and bar_time > int(pos.get("last_closed_bar_seen", 0)):
+                pos["last_closed_bar_seen"] = bar_time
+                pos["bars_held"] = int(pos.get("bars_held", 0)) + 1
+                pos["highest_close"] = round(max(float(pos["highest_close"]), bar_close), 4)
+
+                if float(pos["trail_atr_mult"]) > 0 and atr_val > 0:
+                    cand = float(pos["highest_close"]) - (float(pos["trail_atr_mult"]) * atr_val)
+                    if cand > float(pos["stop_loss"]):
+                        pos["stop_loss"] = round(cand, 4)
+
+                if exit_signal_on_closed_bar:
+                    return self.close_position(bot_id, bar_close, reason="SIGNAL_EXIT", bar_time=bar_time)
+
+                max_h = int(pos.get("max_hold_bars", 0))
+                if max_h > 0 and int(pos["bars_held"]) >= max_h:
+                    return self.close_position(bot_id, bar_close, reason="TIME_STOP", bar_time=bar_time)
+
+                self.save_state()
+
+            return None
 
     def close_position(
         self,
-        market_price: float,
-        reason: str = "MANUAL_EXIT",
-        candle_time: Optional[int] = None,
+        bot_id: str,
+        raw_exit_price: float,
+        reason: str = "MANUAL_CLOSE",
+        bar_time: Optional[int] = None,
     ) -> Optional[Dict[str, Any]]:
         with self._lock:
-            if self.position is None:
+            pos = self.positions.get(bot_id)
+            if pos is None:
                 return None
 
-            pos = self.position
-            side = pos["side"]
-            fill_price = market_price * (1.0 - config.SLIPPAGE_RATE if side == "LONG" else 1.0 + config.SLIPPAGE_RATE)
+            sym = pos["symbol"]
+            asset = config.ASSETS[sym]
+            fill_price = raw_exit_price * (1.0 - asset.slippage_rate)
             qty = float(pos["qty"])
-            notional = qty * fill_price
-            exit_fee = notional * config.EXCHANGE_FEE_RATE
+            proceeds = qty * fill_price
+            exit_fee = proceeds * asset.fee_rate
 
-            if side == "LONG":
-                gross_final = (fill_price - float(pos["entry_price"])) * qty
-            else:
-                gross_final = (float(pos["entry_price"]) - fill_price) * qty
-
-            self.cash_balance += float(pos["margin_locked"]) + gross_final - exit_fee
+            self.cash_balance += proceeds - exit_fee
             self.total_fees_paid += exit_fee
 
-            total_net_pnl = float(pos["realized_pnl"]) + gross_final - exit_fee
-            total_fees = float(pos["fees_paid"]) + exit_fee
-            total_gross_pnl = total_net_pnl + total_fees
-            opened_wall = int(pos.get("opened_wall_ts") or pos["entry_time"])
-            duration_sec = max(1, int(time.time()) - opened_wall)
-            r_multiple = total_net_pnl / max(float(pos["initial_dollar_risk"]), 1e-9)
+            gross_pnl = (fill_price - float(pos["entry_price"])) * qty
+            total_fees = float(pos["entry_fee"]) + exit_fee
+            net_pnl = gross_pnl - total_fees
+            r_mult = net_pnl / max(float(pos["risk_usd"]), 1e-9)
+            now_ts = int(bar_time or time.time())
 
-            now_ts = int(candle_time or time.time())
             record = {
                 "id": pos["id"],
-                "symbol": pos["symbol"],
-                "side": side,
-                "side_plain": "BUY" if side == "LONG" else "SHORT",
+                "bot_id": bot_id,
+                "symbol": sym,
+                "asset_label": asset.label,
+                "timeframe": pos["timeframe"],
+                "strategy_name": pos["strategy_name"],
+                "side": "LONG",
                 "entry_time": pos["entry_time"],
                 "exit_time": now_ts,
-                "exit_timestamp_iso": datetime.now(timezone.utc).strftime("%H:%M:%S UTC"),
-                "duration_sec": duration_sec,
-                "entry_price": round(float(pos["entry_price"]), 2),
-                "exit_price": round(fill_price, 2),
-                "notional_usd": round(float(pos["initial_notional"]), 2),
-                "gross_pnl": round(total_gross_pnl, 2),
+                "exit_timestamp_iso": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
+                "entry_price": round(float(pos["entry_price"]), 4),
+                "exit_price": round(fill_price, 4),
+                "notional_usd": round(float(pos["notional_usd"]), 2),
+                "gross_pnl": round(gross_pnl, 2),
                 "fees": round(total_fees, 2),
-                "net_pnl": round(total_net_pnl, 2),
-                "net_pnl_pct": round((total_net_pnl / max(float(pos["initial_notional"]), 1e-9)) * 100.0, 2),
-                "r_multiple": round(r_multiple, 2),
-                "scaled_out_2r": bool(pos["scaled_out"]),
+                "net_pnl": round(net_pnl, 2),
+                "r_multiple": round(r_mult, 2),
                 "reason": reason,
-                "reason_plain": REASON_PLAIN_LABELS.get(reason, reason),
+                "reason_plain": REASON_LABELS.get(reason, reason),
             }
 
             self.trade_history.insert(0, record)
-            self.trade_history = self.trade_history[:100]
-            self.position = None
+            self.trade_history = self.trade_history[:150]
+            del self.positions[bot_id]
+
+            # Update Bot Incubation Stats & Check Edge-Decay Quarantine Rules (Rule #4)
+            st = self.bot_stats.get(bot_id)
+            if st is not None:
+                st["realized_pnl"] = round(float(st["realized_pnl"]) + net_pnl, 2)
+                st["peak_pnl"] = round(max(float(st["peak_pnl"]), float(st["realized_pnl"])), 2)
+                bot_dd_usd = float(st["realized_pnl"]) - float(st["peak_pnl"])
+                bot_dd_pct = abs(bot_dd_usd / self.initial_balance) * 100.0
+                st["max_live_dd_pct"] = round(max(float(st["max_live_dd_pct"]), bot_dd_pct), 2)
+                st["trades"] = int(st["trades"]) + 1
+                if net_pnl > 0:
+                    st["wins"] = int(st["wins"]) + 1
+                    st["gross_win"] = round(float(st["gross_win"]) + net_pnl, 2)
+                else:
+                    st["losses"] = int(st["losses"]) + 1
+                    st["gross_loss"] = round(float(st["gross_loss"]) + abs(net_pnl), 2)
+
+                if bot_dd_pct >= float(st["kill_dd_limit_pct"]):
+                    st["quarantined"] = True
+                    st["enabled"] = False
+                    st["quarantine_reason"] = (
+                        f"Live DD ({bot_dd_pct:.1f}%) breached 1.5x OOS limit ({st['kill_dd_limit_pct']:.1f}%)"
+                    )
+                elif int(st["trades"]) >= 12:
+                    pf_live = float(st["gross_win"]) / max(float(st["gross_loss"]), 1e-6)
+                    if pf_live < config.BOT_ROLLING_PF_MIN:
+                        st["quarantined"] = True
+                        st["enabled"] = False
+                        st["quarantine_reason"] = f"Live Profit Factor decayed to {pf_live:.2f} (< {config.BOT_ROLLING_PF_MIN})"
 
             self.chart_markers.append({
-                "symbol": record["symbol"],
+                "bot_id": bot_id,
+                "symbol": sym,
                 "time": now_ts,
-                "position": "aboveBar" if side == "LONG" else "belowBar",
-                "color": "#22c55e" if total_net_pnl >= 0 else "#ef4444",
-                "shape": "arrowDown" if side == "LONG" else "arrowUp",
-                "text": f"EXIT {'+' if total_net_pnl >= 0 else ''}${total_net_pnl:.2f}",
+                "position": "aboveBar",
+                "color": "#22c55e" if net_pnl >= 0 else "#ef4444",
+                "shape": "arrowDown",
+                "text": f"EXIT {'+' if net_pnl >= 0 else ''}${net_pnl:.2f}",
             })
-            self.chart_markers = self.chart_markers[-80:]
+            self.chart_markers = self.chart_markers[-120:]
 
-            self.equity_history.append({
-                "time": now_ts,
-                "equity": round(self.cash_balance, 2),
-            })
+            eq_now = self.get_total_equity()
+            self.equity_history.append({"time": now_ts, "equity": eq_now})
             self.equity_history = self.equity_history[-300:]
             self.save_state()
             return record
 
-    def get_summary(self, mark_price: Optional[float] = None, active_symbol: Optional[str] = None) -> Dict[str, Any]:
+    def get_summary(self, live_prices: Optional[Dict[str, float]] = None, active_symbol: Optional[str] = None) -> Dict[str, Any]:
         with self._lock:
-            total_eq = self.get_total_equity(mark_price)
-            daily = self.get_daily_pnl(mark_price)
+            tele = self.get_risk_telemetry(live_prices)
+            total_eq = tele["total_equity"]
             total_pnl_usd = total_eq - self.initial_balance
             total_pnl_pct = (total_pnl_usd / self.initial_balance) * 100.0 if self.initial_balance > 0 else 0.0
 
             wins = [t for t in self.trade_history if t["net_pnl"] > 0]
             losses = [t for t in self.trade_history if t["net_pnl"] <= 0]
-            total_trades = len(self.trade_history)
-            win_rate = (len(wins) / total_trades * 100.0) if total_trades > 0 else 0.0
+            n_tr = len(self.trade_history)
+            win_rate = (len(wins) / n_tr * 100.0) if n_tr > 0 else 0.0
+            gw = sum(t["net_pnl"] for t in wins)
+            gl = abs(sum(t["net_pnl"] for t in losses))
+            pf = (gw / gl) if gl > 0 else (10.0 if gw > 0 else 0.0)
 
-            gross_win = sum(t["net_pnl"] for t in wins)
-            gross_loss = abs(sum(t["net_pnl"] for t in losses))
-            profit_factor = (gross_win / gross_loss) if gross_loss > 0 else (99.9 if gross_win > 0 else 0.0)
-
-            filtered_markers = [
-                {k: v for k, v in m.items() if k != "symbol"}
+            markers = [
+                {k: v for k, v in m.items() if k not in ("bot_id", "symbol")}
                 for m in self.chart_markers
-                if (active_symbol is None or m.get("symbol", active_symbol) == active_symbol)
+                if (active_symbol is None or m.get("symbol") == active_symbol)
             ]
-
-            pos_out: Optional[Dict[str, Any]] = None
-            if self.position is not None:
-                pos_out = dict(self.position)
-                opened_ts = int(pos_out.get("opened_wall_ts") or pos_out.get("entry_time") or time.time())
-                dur_sec = max(1, int(time.time()) - opened_ts)
-                hrs = dur_sec // 3600
-                mins = (dur_sec % 3600) // 60
-                secs = dur_sec % 60
-                pos_out["open_duration_sec"] = dur_sec
-                pos_out["open_duration_str"] = f"{hrs}h {mins:02d}m" if hrs > 0 else f"{mins}m {secs:02d}s"
-
-                entry_p = float(pos_out["entry_price"])
-                init_sl = float(pos_out.get("initial_stop_loss", pos_out["stop_loss"]))
-                risk_1r = abs(entry_p - init_sl)
-                if pos_out["side"] == "LONG":
-                    be_trig = entry_p + (config.AUTO_BREAKEVEN_R_TRIGGER * risk_1r)
-                else:
-                    be_trig = entry_p - (config.AUTO_BREAKEVEN_R_TRIGGER * risk_1r)
-                pos_out["breakeven_trigger_price"] = round(be_trig, 4)
-                pos_out["leverage"] = round(
-                    float(pos_out.get("initial_notional", 500.0)) / max(float(pos_out.get("margin_locked", 500.0)), 1.0),
-                    1,
-                )
 
             return {
                 "initial_balance": round(self.initial_balance, 2),
                 "cash_balance": round(self.cash_balance, 2),
-                "total_equity": round(total_eq, 2),
+                "total_equity": total_eq,
+                "peak_equity": tele["peak_equity"],
+                "drawdown_from_peak_pct": tele["drawdown_from_peak_pct"],
+                "kill_switch_limit_pct": round(config.PORTFOLIO_KILL_SWITCH_DD_PCT * 100.0, 1),
                 "total_pnl_usd": round(total_pnl_usd, 2),
                 "total_pnl_pct": round(total_pnl_pct, 2),
-                "daily_pnl_usd": daily["daily_pnl_usd"],
-                "daily_pnl_pct": daily["daily_pnl_pct"],
-                "circuit_breaker_tripped": daily["circuit_breaker_tripped"],
+                "daily_pnl_usd": tele["daily_pnl_usd"],
+                "daily_pnl_pct": tele["daily_pnl_pct"],
+                "daily_circuit_breaker_tripped": tele["daily_circuit_breaker_tripped"],
+                "global_kill_switch_tripped": tele["global_kill_switch_tripped"],
+                "exposure_pct": tele["exposure_pct"],
                 "risk_profile": self.risk_profile,
                 "risk_per_trade_pct": round(self.risk_per_trade_pct * 100.0, 2),
                 "risk_per_trade_usd": round(total_eq * self.risk_per_trade_pct, 2),
-                "total_trades": total_trades,
+                "max_open_positions": self.max_open_positions,
+                "open_positions_count": len(self.positions),
+                "positions": list(self.positions.values()),
+                "bot_stats": self.bot_stats,
+                "total_trades": n_tr,
                 "wins": len(wins),
                 "losses": len(losses),
                 "win_rate": round(win_rate, 1),
-                "profit_factor": round(profit_factor, 2),
+                "profit_factor": round(min(pf, 99.9), 2),
                 "total_fees_paid": round(self.total_fees_paid, 2),
-                "position": pos_out,
-                "trade_history": list(self.trade_history[:40]),
-                "chart_markers": filtered_markers[-40:],
-                "equity_history": list(self.equity_history[-120:]),
+                "trade_history": list(self.trade_history[:50]),
+                "chart_markers": markers[-50:],
+                "equity_history": list(self.equity_history[-150:]),
             }
 
     def reset(self) -> Dict[str, Any]:
         with self._lock:
-            self.cash_balance = float(config.INITIAL_BALANCE_USDT)
-            self.day_start_equity = float(config.INITIAL_BALANCE_USDT)
+            self.cash_balance = float(config.INITIAL_BALANCE_USD)
+            self.peak_equity = float(config.INITIAL_BALANCE_USD)
+            self.day_start_equity = float(config.INITIAL_BALANCE_USD)
             self.current_utc_day = self._utc_day_str()
             self.total_fees_paid = 0.0
-            self.position = None
+            self.global_kill_switch = False
+            self.positions = {}
             self.trade_history = []
             self.chart_markers = []
             self.equity_history = [{"time": int(time.time()), "equity": self.initial_balance}]
+            for st in self.bot_stats.values():
+                st.update({
+                    "enabled": True,
+                    "quarantined": False,
+                    "quarantine_reason": "",
+                    "realized_pnl": 0.0,
+                    "peak_pnl": 0.0,
+                    "max_live_dd_pct": 0.0,
+                    "trades": 0,
+                    "wins": 0,
+                    "losses": 0,
+                    "gross_win": 0.0,
+                    "gross_loss": 0.0,
+                })
             self.save_state()
             return self.get_summary()
 
@@ -648,25 +554,25 @@ class VirtualPortfolio:
         with self._lock:
             try:
                 payload = {
+                    "schema_version": self.SCHEMA_VERSION,
                     "cash_balance": self.cash_balance,
+                    "peak_equity": self.peak_equity,
                     "day_start_equity": self.day_start_equity,
                     "current_utc_day": self.current_utc_day,
                     "total_fees_paid": self.total_fees_paid,
+                    "global_kill_switch": self.global_kill_switch,
                     "risk_profile": self.risk_profile,
-                    "risk_per_trade_pct": self.risk_per_trade_pct,
-                    "max_position_pct": self.max_position_pct,
-                    "saved_symbol": self.saved_symbol,
-                    "saved_timeframe": self.saved_timeframe,
-                    "saved_autonomous_enabled": self.saved_autonomous_enabled,
-                    "saved_auto_rotate_coins": self.saved_auto_rotate_coins,
-                    "position": self.position,
+                    "autonomous_enabled": self.autonomous_enabled,
+                    "selected_bot_id": self.selected_bot_id,
+                    "positions": self.positions,
+                    "bot_stats": self.bot_stats,
                     "trade_history": self.trade_history,
                     "chart_markers": self.chart_markers,
                     "equity_history": self.equity_history,
                 }
-                tmp_file = self.state_file.with_suffix(".tmp")
-                tmp_file.write_text(json.dumps(payload, indent=2), encoding="utf-8")
-                os.replace(str(tmp_file), str(self.state_file))
+                tmp = self.state_file.with_suffix(".tmp")
+                tmp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+                os.replace(str(tmp), str(self.state_file))
             except Exception:
                 pass
 
@@ -676,42 +582,34 @@ class VirtualPortfolio:
         with self._lock:
             try:
                 data = json.loads(self.state_file.read_text(encoding="utf-8"))
-                self.cash_balance = float(data.get("cash_balance", config.INITIAL_BALANCE_USDT))
-                self.day_start_equity = float(data.get("day_start_equity", config.INITIAL_BALANCE_USDT))
+                if int(data.get("schema_version", 1)) < self.SCHEMA_VERSION:
+                    # Clean upgrade from legacy Oct 17 single-coin Argon schema
+                    self.save_state()
+                    return
+
+                self.cash_balance = float(data.get("cash_balance", config.INITIAL_BALANCE_USD))
+                self.peak_equity = float(data.get("peak_equity", max(self.cash_balance, config.INITIAL_BALANCE_USD)))
+                self.day_start_equity = float(data.get("day_start_equity", config.INITIAL_BALANCE_USD))
                 self.current_utc_day = str(data.get("current_utc_day", self._utc_day_str()))
                 self.total_fees_paid = float(data.get("total_fees_paid", 0.0))
+                self.global_kill_switch = bool(data.get("global_kill_switch", False))
 
-                prof_name = str(data.get("risk_profile", "BALANCED")).upper()
-                if prof_name not in config.RISK_PROFILES:
-                    prof_name = "BALANCED"
-                prof = config.RISK_PROFILES[prof_name]
-                self.risk_profile = prof_name
+                prof_key = str(data.get("risk_profile", "BALANCED")).upper()
+                if prof_key not in config.RISK_PROFILES:
+                    prof_key = "BALANCED"
+                prof = config.RISK_PROFILES[prof_key]
+                self.risk_profile = prof_key
                 self.risk_per_trade_pct = float(prof["risk_per_trade_pct"])
-                self.max_position_pct = float(prof["max_position_pct"])
+                self.max_open_positions = int(prof["max_open_positions"])
+                self.autonomous_enabled = bool(data.get("autonomous_enabled", True))
+                self.selected_bot_id = data.get("selected_bot_id")
 
-                sym = str(data.get("saved_symbol", config.DEFAULT_SYMBOL)).upper()
-                self.saved_symbol = sym if sym in config.SUPPORTED_SYMBOLS else config.DEFAULT_SYMBOL
-                tf = str(data.get("saved_timeframe", config.DEFAULT_TIMEFRAME)).lower()
-                self.saved_timeframe = tf if tf in config.SUPPORTED_TIMEFRAMES else config.DEFAULT_TIMEFRAME
-                self.saved_autonomous_enabled = bool(data.get("saved_autonomous_enabled", True))
-                self.saved_auto_rotate_coins = bool(data.get("saved_auto_rotate_coins", True))
-
-                self.position = data.get("position", None)
-                if self.position is not None and not self.position.get("scaled_out"):
-                    entry_p = float(self.position.get("entry_price", 0.0))
-                    atr_e = float(self.position.get("atr_at_entry", entry_p * 0.002))
-                    side_e = str(self.position.get("side", "LONG")).upper()
-                    cur_sl = float(self.position.get("stop_loss", 0.0))
-                    new_levels = calculate_trade_levels(entry_p, atr_e, side_e)
-                    # Upgrade legacy overly-wide stops (> 1.5x new risk_distance) to realistic ATR levels
-                    if entry_p > 0 and abs(entry_p - cur_sl) > (new_levels["risk_distance"] * 1.5):
-                        self.position["stop_loss"] = new_levels["stop_loss"]
-                        self.position["initial_stop_loss"] = new_levels["stop_loss"]
-                        self.position["scale_out_2r"] = new_levels["scale_out_2r"]
-                        self.position["take_profit_3r"] = new_levels["take_profit_3r"]
-                        self.position["breakeven_stop"] = new_levels["breakeven_stop"]
+                self.positions = dict(data.get("positions", {}))
+                self.bot_stats = dict(data.get("bot_stats", {}))
                 self.trade_history = list(data.get("trade_history", []))
                 self.chart_markers = list(data.get("chart_markers", []))
-                self.equity_history = list(data.get("equity_history", [{"time": int(time.time()), "equity": self.cash_balance}]))
+                self.equity_history = list(
+                    data.get("equity_history", [{"time": int(time.time()), "equity": self.cash_balance}])
+                )
             except Exception:
                 pass

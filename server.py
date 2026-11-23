@@ -1,13 +1,13 @@
 """
-FastAPI Real-Time Local Server & SSE (Server-Sent Events) Streamer.
-Serves the plain-English dark-mode dashboard and streams live WebSocket + Argon 4 telemetry.
+FastAPI Real-Time Local Server & SSE Streamer for the Multi-Bot Quant Incubation Lab.
+Zero LLM dependencies in runtime paths.
 """
 from __future__ import annotations
 
 import asyncio
 import json
 from contextlib import asynccontextmanager
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -19,17 +19,20 @@ import config
 from bot import bot_instance
 
 
-class MarketSwitchRequest(BaseModel):
-    symbol: str = config.DEFAULT_SYMBOL
-    timeframe: str = config.DEFAULT_TIMEFRAME
+class SelectBotRequest(BaseModel):
+    bot_id: str
 
 
-class SimulateSignalRequest(BaseModel):
-    side: str = "AUTO"
+class ToggleBotRequest(BaseModel):
+    bot_id: str
 
 
 class RiskProfileRequest(BaseModel):
     profile: str = "BALANCED"
+
+
+class ManualTradeRequest(BaseModel):
+    bot_id: Optional[str] = None
 
 
 @asynccontextmanager
@@ -40,8 +43,8 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(
-    title="Argon 4 Autonomous Crypto Trading Bot",
-    version="2.2.0",
+    title="Deterministic Multi-Asset Quant Lab & Paper Incubation Engine",
+    version="3.0.0",
     lifespan=lifespan,
 )
 
@@ -66,8 +69,8 @@ async def serve_dashboard():
 
 @app.get("/api/state")
 async def get_full_state() -> Dict[str, Any]:
-    if not bot_instance.candles:
-        await asyncio.to_thread(bot_instance.warmup_historical_candles)
+    if not bot_instance.tournament_report:
+        await asyncio.to_thread(bot_instance.initialize_lab, False)
     return bot_instance.get_state_snapshot(include_candles=True)
 
 
@@ -79,7 +82,7 @@ async def sse_stream(request: Request):
                 break
             payload = bot_instance.get_state_snapshot(include_candles=False)
             yield f"data: {json.dumps(payload)}\n\n"
-            await asyncio.sleep(0.25)
+            await asyncio.sleep(1.0)
 
     return StreamingResponse(
         event_generator(),
@@ -92,40 +95,31 @@ async def sse_stream(request: Request):
     )
 
 
-@app.post("/api/switch")
-async def switch_market(req: MarketSwitchRequest) -> Dict[str, Any]:
-    state = await bot_instance.switch_market(req.symbol, req.timeframe)
-    return state
+@app.post("/api/select-bot")
+async def select_bot(req: SelectBotRequest) -> Dict[str, Any]:
+    snap = await asyncio.to_thread(bot_instance.select_bot, req.bot_id)
+    if snap is None:
+        return {"status": "not_found", "state": bot_instance.get_state_snapshot(include_candles=True)}
+    return {"status": "ok", "state": snap}
+
+
+@app.post("/api/toggle-bot")
+async def toggle_bot(req: ToggleBotRequest) -> Dict[str, Any]:
+    st = bot_instance.portfolio.toggle_bot_enabled(req.bot_id)
+    if st:
+        state_word = "ENABLED" if st["enabled"] else "PAUSED"
+        bot_instance.log_event("SYSTEM", f"Bot slot `{req.bot_id}` set to {state_word}.", bot_id=req.bot_id)
+    return {"status": "ok" if st else "not_found", "state": bot_instance.get_state_snapshot(include_candles=False)}
 
 
 @app.post("/api/toggle-autonomous")
 async def toggle_autonomous() -> Dict[str, Any]:
-    bot_instance.autonomous_enabled = not bot_instance.autonomous_enabled
-    bot_instance.portfolio.update_bot_preferences(autonomous_enabled=bot_instance.autonomous_enabled)
-    status_str = "TURNED ON (Bot will trade automatically)" if bot_instance.autonomous_enabled else "PAUSED (Bot is watching only)"
-    bot_instance.ai_agent.add_thought(
-        "SYSTEM",
-        f"Auto-Trading was {status_str}.",
-        confidence=100,
-    )
+    bot_instance.portfolio.autonomous_enabled = not bot_instance.portfolio.autonomous_enabled
+    bot_instance.portfolio.save_state()
+    word = "ACTIVE" if bot_instance.portfolio.autonomous_enabled else "PAUSED"
+    bot_instance.log_event("SYSTEM", f"Paper Incubation Autopilot set to {word}.")
     return {
-        "autonomous_enabled": bot_instance.autonomous_enabled,
-        "state": bot_instance.get_state_snapshot(include_candles=False),
-    }
-
-
-@app.post("/api/toggle-auto-rotate")
-async def toggle_auto_rotate() -> Dict[str, Any]:
-    bot_instance.auto_rotate_coins = not bot_instance.auto_rotate_coins
-    bot_instance.portfolio.update_bot_preferences(auto_rotate_coins=bot_instance.auto_rotate_coins)
-    status_str = "ENABLED" if bot_instance.auto_rotate_coins else "DISABLED"
-    bot_instance.ai_agent.add_thought(
-        "SCANNER",
-        f"Auto-Switch to Best Coin mode {status_str} (saved to disk).",
-        confidence=100,
-    )
-    return {
-        "auto_rotate_coins": bot_instance.auto_rotate_coins,
+        "autonomous_enabled": bot_instance.portfolio.autonomous_enabled,
         "state": bot_instance.get_state_snapshot(include_candles=False),
     }
 
@@ -133,119 +127,55 @@ async def toggle_auto_rotate() -> Dict[str, Any]:
 @app.post("/api/toggle-keep-awake")
 async def toggle_keep_awake() -> Dict[str, Any]:
     new_state = bot_instance.set_keep_awake(not bot_instance.keep_awake_active)
-    status_str = "ON (PC & network will stay awake overnight)" if new_state else "OFF (Normal Windows sleep rules)"
-    bot_instance.ai_agent.add_thought(
-        "SYSTEM",
-        f"AFK Keep-Awake set to {status_str}.",
-        confidence=100,
-    )
+    bot_instance.log_event("SYSTEM", f"Windows AFK Keep-Awake set to {'ON' if new_state else 'OFF'}.")
     return {
         "keep_awake_active": new_state,
         "state": bot_instance.get_state_snapshot(include_candles=False),
     }
 
 
-@app.post("/api/scan-coins")
-async def scan_coins_endpoint() -> Dict[str, Any]:
-    scan = await asyncio.to_thread(bot_instance.scan_all_coins)
-    best = scan.get("best_coin")
-    if best:
-        bot_instance.ai_agent.add_thought(
-            "SCANNER",
-            f"Scanned all coins: #1 Best Pick right now is {best['label']} (Score {best['opportunity_score']}/100 — {best['regime_plain']}).",
-            confidence=best["opportunity_score"],
-        )
-    await bot_instance.check_and_catch_multi_coin_signal()
-    return {
-        "coin_scanner": scan,
-        "state": bot_instance.get_state_snapshot(include_candles=True),
-    }
-
-
 @app.post("/api/risk-profile")
 async def set_risk_profile(req: RiskProfileRequest) -> Dict[str, Any]:
     prof = bot_instance.portfolio.set_risk_profile(req.profile)
-    await asyncio.to_thread(bot_instance._recompute_analytics, False)
-    bot_instance.ai_agent.add_thought(
-        "RISK_ENGINE",
-        f"Changed Risk Mode to {prof['label']} (saved to disk).",
-        confidence=100,
-    )
+    bot_instance.log_event("RISK", f"Risk Profile updated to {prof['label']}.")
     return {
         "risk_profile": bot_instance.portfolio.risk_profile,
         "state": bot_instance.get_state_snapshot(include_candles=False),
     }
 
 
-@app.post("/api/simulate-signal")
-async def simulate_signal(req: SimulateSignalRequest) -> Dict[str, Any]:
-    result = await asyncio.to_thread(bot_instance.trigger_simulated_signal, req.side)
-    return {
-        **result,
-        "state": bot_instance.get_state_snapshot(include_candles=False),
-    }
-
-
-@app.post("/api/breakeven")
-async def lock_breakeven() -> Dict[str, Any]:
-    pos = bot_instance.portfolio.move_stop_to_breakeven()
-    if pos:
-        bot_instance.ai_agent.add_thought(
-            "RISK_ENGINE",
-            f"Moved Stop-Loss to Risk-Free Breakeven (${pos['stop_loss']:.2f}) on {pos['symbol']}.",
-            confidence=100,
-        )
-    return {"status": "ok" if pos else "no_position", "state": bot_instance.get_state_snapshot(include_candles=False)}
-
-
-@app.post("/api/scale-out")
-async def manual_scale_out() -> Dict[str, Any]:
-    if bot_instance.portfolio.position is None:
-        return {"status": "no_position", "state": bot_instance.get_state_snapshot(include_candles=False)}
-    ind = bot_instance.latest_eval.get("indicators", {})
-    price = float(ind.get("price") or bot_instance.portfolio.position["current_price"])
-    candle_time = int(bot_instance.candles[-1]["time"]) if bot_instance.candles else None
-    pos = bot_instance.portfolio.manual_scale_out_half(price, candle_time=candle_time)
-    if pos:
-        bot_instance.ai_agent.add_thought(
-            "EXECUTION",
-            f"Manually banked 50% of {pos['symbol']} trade at ${price:.2f} (Locked in ${pos.get('banked_pnl', 0):+.2f} and moved Stop-Loss to Breakeven).",
-            confidence=100,
-        )
-    return {"status": "scaled" if pos else "already_scaled", "state": bot_instance.get_state_snapshot(include_candles=False)}
+@app.post("/api/test-entry")
+async def manual_test_entry(req: ManualTradeRequest) -> Dict[str, Any]:
+    res = await asyncio.to_thread(bot_instance.manual_test_entry, req.bot_id)
+    return {**res, "state": bot_instance.get_state_snapshot(include_candles=False)}
 
 
 @app.post("/api/close-position")
-async def close_active_position() -> Dict[str, Any]:
-    if bot_instance.portfolio.position is None:
+async def close_bot_position(req: ManualTradeRequest) -> Dict[str, Any]:
+    bid = req.bot_id or bot_instance.portfolio.selected_bot_id
+    if not bid or bid not in bot_instance.portfolio.positions:
         return {"status": "no_position", "state": bot_instance.get_state_snapshot(include_candles=False)}
-    ind = bot_instance.latest_eval.get("indicators", {})
-    price = float(ind.get("price") or bot_instance.portfolio.position["current_price"])
-    candle_time = int(bot_instance.candles[-1]["time"]) if bot_instance.candles else None
-    record = bot_instance.portfolio.close_position(price, reason="MANUAL_CLOSE", candle_time=candle_time)
-    if record:
-        bot_instance.ai_agent.add_thought(
+    pos = bot_instance.portfolio.positions[bid]
+    sym = pos["symbol"]
+    px = float(bot_instance.live_prices.get(sym, pos["current_price"]))
+    rec = bot_instance.portfolio.close_position(bid, px, reason="MANUAL_CLOSE")
+    if rec:
+        bot_instance.log_event(
             "EXECUTION",
-            f"Closed {record['side_plain']} trade on {record['symbol']} at ${record['exit_price']:.2f}: "
-            f"Net Profit/Loss {'+' if record['net_pnl'] >= 0 else ''}${record['net_pnl']:.2f}.",
-            confidence=100,
-            action="MANUAL_EXIT",
+            f"Manually closed {sym} position on `{bid}` @ ${rec['exit_price']:,.2f} ({rec['net_pnl']:+.2f} USD net).",
+            bot_id=bid,
         )
-    return {"status": "closed", "trade": record, "state": bot_instance.get_state_snapshot(include_candles=False)}
+    return {"status": "closed", "trade": rec, "state": bot_instance.get_state_snapshot(include_candles=False)}
+
+
+@app.post("/api/rerun-tournament")
+async def rerun_tournament() -> Dict[str, Any]:
+    await asyncio.to_thread(bot_instance.initialize_lab, True)
+    return {"status": "ok", "state": bot_instance.get_state_snapshot(include_candles=True)}
 
 
 @app.post("/api/reset-portfolio")
 async def reset_portfolio() -> Dict[str, Any]:
     bot_instance.portfolio.reset()
-    bot_instance.ai_agent.add_thought(
-        "SYSTEM",
-        f"Reset Paper Wallet back to ${config.INITIAL_BALANCE_USDT:.2f} starting balance.",
-        confidence=100,
-    )
+    bot_instance.log_event("SYSTEM", f"Paper Wallet reset to ${config.INITIAL_BALANCE_USD:,.2f} starting cash.")
     return bot_instance.get_state_snapshot(include_candles=False)
-
-
-@app.post("/api/backtest")
-async def run_backtest_endpoint() -> Dict[str, Any]:
-    res = await asyncio.to_thread(bot_instance.run_historical_backtest)
-    return res
