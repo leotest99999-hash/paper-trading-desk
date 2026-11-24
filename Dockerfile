@@ -15,7 +15,7 @@ RUN pip install --no-cache-dir --upgrade pip && \
 
 COPY --chown=user config.py data_vault.py risk_engine.py strategies.py research_lab.py portfolio.py notifier.py bot.py server.py research_results.json /app/
 COPY --chown=user static /app/static
-RUN mkdir -p /app/data
+COPY --chown=user data /app/data
 
 EXPOSE 7860
 

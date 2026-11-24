@@ -24,6 +24,8 @@ HOST = os.getenv("HOST", "127.0.0.1")
 PORT = int(os.getenv("PORT", "8000"))
 DISCORD_WEBHOOK_URL = os.getenv("DISCORD_WEBHOOK_URL", "").strip()
 ADMIN_PIN = os.getenv("ADMIN_PIN", "").strip()
+HF_TOKEN = os.getenv("HF_TOKEN", "").strip()
+HF_STATE_REPO = os.getenv("HF_STATE_REPO", "").strip()
 
 
 @dataclass(frozen=True)
@@ -252,12 +254,14 @@ STOCK_SYMBOLS = [s for s, a in ASSETS.items() if a.asset_class == "STOCK"]
 
 BINANCE_REST_BASES = [
     "https://data-api.binance.vision/api/v3/klines",
+    "https://api.binance.us/api/v3/klines",
     "https://api.binance.com/api/v3/klines",
     "https://api1.binance.com/api/v3/klines",
 ]
 
 BINANCE_WS_BASES = [
     "wss://data-stream.binance.vision/ws",
+    "wss://stream.binance.us:9443/ws",
     "wss://stream.binance.com:9443/ws",
     "wss://stream.binance.com:443/ws",
 ]

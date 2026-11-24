@@ -1344,6 +1344,10 @@
     }
 
     async function apiPost(path, bodyObj) {
+      if (appState && appState.cloud_static_mode) {
+        showToast('Cloud dashboard is view-only. Trades run automatically 24/7 via GitHub Cloud + Discord.');
+        return { status: 403, json: async () => ({ status: 'readonly', message: 'Cloud view-only mode' }) };
+      }
       let pin = localStorage.getItem('ptd_admin_pin') || '';
       const makeReq = (p) => fetch(path, {
         method: 'POST',
@@ -1365,6 +1369,24 @@
     }
 
     async function selectBot(botId) {
+      if (appState && appState.cloud_static_mode) {
+        try {
+          const r = await fetch(`./candles/${botId}.json?t=${Date.now()}`);
+          if (r.ok) {
+            const pkg = await r.json();
+            appState.selected_bot_id = botId;
+            appState.selected_bot = pkg.bot;
+            appState.selected_bot_live = pkg.live || {};
+            appState.candles = pkg.candles || [];
+            appState.latest_candle = appState.candles.length ? appState.candles[appState.candles.length - 1] : null;
+            renderState(appState, true);
+            return;
+          }
+        } catch (_) {}
+        const fallbackCand = ((appState.tournament_summary || {}).leaderboard || []).find(x => x.bot_id === botId);
+        if (fallbackCand) showToast('Detailed candles stored for passed bots only in static cloud mode');
+        return;
+      }
       const r = await apiPost('/api/select-bot', { bot_id: botId });
       const data = await r.json();
       if (data.state) renderState(data.state, true);
@@ -1493,21 +1515,72 @@
       document.getElementById('tab-trades').classList.toggle('active', !isEv);
     }
 
+    function startBrowserCryptoStream() {
+      try {
+        const ws = new WebSocket(
+          'wss://data-stream.binance.vision/stream?streams=ethusdt@kline_1d/bnbusdt@kline_1d/solusdt@kline_1d/btcusdt@kline_1d/xrpusdt@kline_4h'
+        );
+        ws.onmessage = (ev) => {
+          if (!appState) return;
+          const pkt = JSON.parse(ev.data);
+          const d = pkt.data || pkt;
+          if (!d || !d.k || !d.s) return;
+          const sym = String(d.s).toUpperCase();
+          const px = parseFloat(d.k.c);
+          for (const b of (appState.roster || [])) {
+            if (b.symbol === sym) b.live_price = px;
+          }
+          if (appState.selected_bot && appState.selected_bot.symbol === sym) {
+            document.getElementById('sel-price').textContent = fmtMoney(px);
+            if (appState.selected_bot.timeframe === d.k.i && candleSeries) {
+              candleSeries.update({
+                time: Math.floor(Number(d.k.t) / 1000),
+                open: parseFloat(d.k.o),
+                high: parseFloat(d.k.h),
+                low: parseFloat(d.k.l),
+                close: px,
+              });
+            }
+          }
+        };
+      } catch (_) {}
+    }
+
     async function boot() {
       initCharts();
-      const res = await fetch('/api/state');
-      const fullState = await res.json();
-      renderState(fullState, true);
-
-      if (!window.location.search.includes('nosse=1')) {
-        const es = new EventSource('/api/stream');
-        es.onmessage = (evt) => {
-          try {
-            const snap = JSON.parse(evt.data);
-            renderState(snap, false);
-          } catch (_) {}
-        };
+      let res = await fetch('/api/state').catch(() => null);
+      if (res && res.ok && (res.headers.get('content-type') || '').includes('application/json')) {
+        const fullState = await res.json();
+        renderState(fullState, true);
+        if (!window.location.search.includes('nosse=1')) {
+          const es = new EventSource('/api/stream');
+          es.onmessage = (evt) => {
+            try { renderState(JSON.parse(evt.data), false); } catch (_) {}
+          };
+        }
+        return;
       }
+
+      // Cloud Static Mode (Hugging Face Static Space fed by 24/7 GitHub Actions Runner)
+      const stRes = await fetch(`./state.json?t=${Date.now()}`);
+      const cloudState = await stRes.json();
+      cloudState.cloud_static_mode = true;
+      document.getElementById('keep-awake-btn').classList.add('hidden');
+      renderState(cloudState, true);
+      startBrowserCryptoStream();
+      setInterval(async () => {
+        try {
+          const r = await fetch(`./state.json?t=${Date.now()}`);
+          if (r.ok) {
+            const nextSnap = await r.json();
+            nextSnap.cloud_static_mode = true;
+            nextSnap.selected_bot_id = appState.selected_bot_id;
+            nextSnap.selected_bot = appState.selected_bot;
+            nextSnap.selected_bot_live = appState.selected_bot_live;
+            renderState(nextSnap, false);
+          }
+        } catch (_) {}
+      }, 60000);
     }
 
     boot();

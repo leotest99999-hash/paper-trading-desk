@@ -60,9 +60,12 @@ class MultiBotPortfolio:
         self.equity_history: List[Dict[str, Any]] = [
             {"time": int(time.time()), "equity": self.initial_balance}
         ]
+        self._last_cloud_sync_ts: float = 0.0
 
-        if auto_load and self.state_file and self.state_file.exists():
-            self.load_state()
+        if auto_load and self.state_file:
+            self._try_restore_from_hf()
+            if self.state_file.exists():
+                self.load_state()
 
     @staticmethod
     def _utc_day_str() -> str:
@@ -573,8 +576,48 @@ class MultiBotPortfolio:
                 tmp = self.state_file.with_suffix(".tmp")
                 tmp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
                 os.replace(str(tmp), str(self.state_file))
+                self._maybe_sync_to_hf_async()
             except Exception:
                 pass
+
+    def _try_restore_from_hf(self) -> None:
+        if not (config.HF_TOKEN and config.HF_STATE_REPO and self.state_file == config.STATE_FILE):
+            return
+        try:
+            import shutil
+            from huggingface_hub import hf_hub_download
+            dl = hf_hub_download(
+                repo_id=config.HF_STATE_REPO,
+                filename="portfolio_state.json",
+                repo_type="dataset",
+                token=config.HF_TOKEN,
+            )
+            shutil.copyfile(dl, str(self.state_file))
+        except Exception:
+            pass
+
+    def _maybe_sync_to_hf_async(self) -> None:
+        if not (config.HF_TOKEN and config.HF_STATE_REPO and self.state_file == config.STATE_FILE):
+            return
+        now = time.time()
+        if (now - self._last_cloud_sync_ts) < 20.0:
+            return
+        self._last_cloud_sync_ts = now
+
+        def _upload() -> None:
+            try:
+                from huggingface_hub import HfApi
+                HfApi(token=config.HF_TOKEN).upload_file(
+                    path_or_fileobj=str(self.state_file),
+                    path_in_repo="portfolio_state.json",
+                    repo_id=config.HF_STATE_REPO,
+                    repo_type="dataset",
+                    commit_message="Sync paper trading state",
+                )
+            except Exception:
+                pass
+
+        threading.Thread(target=_upload, daemon=True).start()
 
     def load_state(self) -> None:
         if not self.state_file or not self.state_file.exists():
