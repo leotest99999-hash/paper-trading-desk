@@ -46,6 +46,7 @@ class QuantIncubationDaemon:
         self.bot_live_status: Dict[str, Dict[str, Any]] = {}
         self.pending_next_open: Dict[str, int] = {}       # bot_id -> signal_bar_time waiting for next bar open
         self.acted_signal_bars: Dict[str, int] = {}       # bot_id -> last closed bar_time already processed
+        self.last_daily_recap_day: str = ""
         self.event_log: List[Dict[str, Any]] = []
 
         self.running = False
@@ -399,12 +400,34 @@ class QuantIncubationDaemon:
                             with self._lock:
                                 self.candle_frames[f"{sym}_{tf}"] = df
                     self.refresh_all_bot_statuses(execute_live=True)
+                    self._maybe_send_daily_discord_recap()
 
                 await asyncio.to_thread(_sync_active)
             except asyncio.CancelledError:
                 break
             except Exception:
                 continue
+
+    def _maybe_send_daily_discord_recap(self) -> None:
+        """Sends a clean once-a-day wallet & radar recap to Discord at 18:00 UTC (19:00 German time)."""
+        if not self.notifier.is_configured:
+            return
+        now_utc = datetime.now(timezone.utc)
+        today_str = now_utc.strftime("%Y-%m-%d")
+        if now_utc.hour < 18 or self.last_daily_recap_day == today_str:
+            return
+        self.last_daily_recap_day = today_str
+
+        snap = self.get_state_snapshot(include_candles=False)
+        port = snap["portfolio"]
+        sorted_r = sorted(snap.get("roster", []), key=lambda x: x.get("readiness_pct", 0.0), reverse=True)
+        top_two = ", ".join(f"{b['symbol']} {b['timeframe']} ({b.get('live_headline', '')})" for b in sorted_r[:2])
+        summary_msg = (
+            f"Paper Balance: **${port['total_equity']:,.2f}** ({port['total_pnl_pct']:+.2f}%) | "
+            f"Open Trades: **{port['open_positions_count']}** | Closed Trades: **{port['total_trades']}**\n"
+            f"Closest to buying: {top_two}"
+        )
+        self.notifier.notify_async(f"Daily 19:00 Desk Recap ({today_str})", summary_msg)
 
     async def _crypto_ws_loop(self) -> None:
         """Streams real-time Binance klines for Crypto pairs. On disconnect, waits cleanly — NEVER invents fake prices."""
