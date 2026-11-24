@@ -1,31 +1,27 @@
 """
-Anti-Overfitting Research Lab: 70/30 Out-of-Sample Split, 4-Fold Walk-Forward, & Portfolio Builder (Rules #3 & #4).
-Protocol:
-  1. Never touches the final 30% Out-of-Sample Holdout while selecting parameters.
-  2. Tunes the 3x3 parameter grid ONLY on the first 70% In-Sample slice and checks Parameter Neighbor Stability.
-  3. Freezes the chosen parameter set and evaluates once on the untouched 30% Holdout (after real fees, slippage, & gap opens).
-  4. Runs 4-Fold Anchored Walk-Forward validation across the full timeline to verify multi-regime durability.
-  5. Compares every candidate directly against Buy & Hold (Return, Max Drawdown, Calmar Ratio) and promotes ONLY
-     genuine Out-of-Sample survivors into an uncorrelated Multi-Bot Paper Incubation Roster.
+Anti-Overfitting Research Lab: 70/30 Out-of-Sample Split, 4-Fold Walk-Forward, & Diversified Roster Builder.
+Evaluates 90 (Asset, Timeframe, Strategy) candidates across 4 Macro Buckets:
+  - CRYPTO (BTC, ETH, SOL, BNB, XRP)
+  - AI_TECH (NVDA, AMD, TSM, META, GOOGL, MSFT)
+  - INDEX_ETF (QQQ, SPY)
+  - HARD_ASSET (GLD, SLV)
 """
 from __future__ import annotations
 
 import json
 import time
 from datetime import datetime, timezone
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
-import numpy as np
 import pandas as pd
 
 import config
 import data_vault
-from risk_engine import compute_buy_and_hold_benchmark, compute_position_size, run_causal_backtest
+from risk_engine import run_causal_backtest
 from strategies import STRATEGIES, compute_core_features, generate_signals
 
 
 def _train_objective_score(bt: Dict[str, Any], min_trades: int = 8) -> float:
-    """Scores In-Sample training runs using Calmar + Profit Factor while penalizing low trade counts."""
     if bt["total_trades"] < min_trades or bt["net_return_pct"] <= 0:
         return -999.0 + float(bt["net_return_pct"])
     pf_capped = min(float(bt["profit_factor"]), 4.0)
@@ -40,10 +36,6 @@ def _slice_with_warmup(
     start_idx: int,
     end_idx: int,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """
-    Slices [start_idx : end_idx] AFTER causal indicators were computed on `full_df[:end_idx]`,
-    so bar `start_idx` already has its 150-bar SMA warm without peeking into any bar >= `end_idx`.
-    """
     sub_df = full_df.iloc[start_idx:end_idx].reset_index(drop=True)
     sub_sig = full_sig.iloc[start_idx:end_idx].reset_index(drop=True)
     return sub_df, sub_sig
@@ -55,6 +47,7 @@ def evaluate_strategy_on_asset(
     strategy_id: str,
     df: pd.DataFrame,
     risk_per_trade_pct: float = 0.015,
+    precomputed_closed_feat: Optional[pd.DataFrame] = None,
 ) -> Dict[str, Any]:
     """
     Runs full 70/30 In-Sample -> Out-of-Sample + 4-Fold Anchored Walk-Forward validation
@@ -63,7 +56,6 @@ def evaluate_strategy_on_asset(
     asset = config.ASSETS[symbol]
     spec = STRATEGIES[strategy_id]
 
-    # Use only closed historical bars for research so incomplete live candle doesn't skew end-of-test
     closed_df = df[df["closed"]].reset_index(drop=True) if "closed" in df.columns else df.copy()
     n = len(closed_df)
     split_idx = int(n * config.TRAIN_SPLIT_RATIO)
@@ -71,9 +63,12 @@ def evaluate_strategy_on_asset(
     min_train_trades = 6 if timeframe == "1d" else 10
     min_oos_trades = 3 if timeframe == "1d" else 5
 
-    # 1. Parameter Selection strictly on the 70% In-Sample Training Set (`closed_df.iloc[:split_idx]`)
+    # `compute_core_features` is 100% forward-causal (`iloc[:k]` depends strictly on bars < k)
+    full_feat = precomputed_closed_feat if precomputed_closed_feat is not None else compute_core_features(closed_df)
+
+    # 1. Tune 3x3 parameter grid STRICTLY on the first 70% In-Sample Training Set (`[:split_idx]`)
     train_df = closed_df.iloc[:split_idx].reset_index(drop=True)
-    train_feat = compute_core_features(train_df)
+    train_feat = full_feat.iloc[:split_idx].reset_index(drop=True)
 
     grid_scores: List[tuple[float, Dict[str, Any], Dict[str, Any]]] = []
     profitable_neighbors = 0
@@ -98,7 +93,6 @@ def evaluate_strategy_on_asset(
     neighbor_stability = profitable_neighbors / max(len(spec.param_grid), 1)
 
     # 2. Evaluate Frozen `best_params` once on the Untouched 30% Out-of-Sample Holdout
-    full_feat = compute_core_features(closed_df)
     full_sig = generate_signals(closed_df, strategy_id, best_params, precomputed_features=full_feat)
     oos_df, oos_sig = _slice_with_warmup(closed_df, full_sig, split_idx, n)
 
@@ -111,9 +105,7 @@ def evaluate_strategy_on_asset(
         risk_per_trade_pct=risk_per_trade_pct,
     )
 
-    # 3. 4-Fold Anchored Walk-Forward Validation across the entire timeline
-    # Split timeline after warmup (bar 200..n) into 5 equal blocks:
-    # Fold k trains on [0 .. boundary_k] -> tests OOS on [boundary_k .. boundary_{k+1}]
+    # 3. 4-Fold Anchored Walk-Forward Validation
     wf_start = min(220, n // 4)
     wf_span = n - wf_start
     fold_size = wf_span // (config.WALK_FORWARD_FOLDS + 1)
@@ -127,7 +119,7 @@ def evaluate_strategy_on_asset(
             continue
 
         sub_train_df = closed_df.iloc[:f_train_end].reset_index(drop=True)
-        sub_train_feat = compute_core_features(sub_train_df)
+        sub_train_feat = full_feat.iloc[:f_train_end].reset_index(drop=True)
         best_f_score = -1e9
         best_f_params = spec.default_params
         for p_cand in spec.param_grid:
@@ -140,9 +132,8 @@ def evaluate_strategy_on_asset(
                 best_f_score = sc
                 best_f_params = p_cand
 
-        # Causal prefix up to `f_test_end` only (zero future peek!)
         prefix_df = closed_df.iloc[:f_test_end].reset_index(drop=True)
-        prefix_feat = compute_core_features(prefix_df)
+        prefix_feat = full_feat.iloc[:f_test_end].reset_index(drop=True)
         prefix_sig = generate_signals(prefix_df, strategy_id, best_f_params, precomputed_features=prefix_feat)
         f_oos_df, f_oos_sig = _slice_with_warmup(prefix_df, prefix_sig, f_train_end, f_test_end)
         f_oos_bt = run_causal_backtest(
@@ -173,31 +164,34 @@ def evaluate_strategy_on_asset(
         oos_bt["calmar_ratio"] >= bh_oos["calmar_ratio"]
         and abs(oos_bt["max_drawdown_pct"]) < abs(bh_oos["max_drawdown_pct"]) * 0.75
     )
+    high_efficiency_slot_alpha = bool(
+        oos_bt["calmar_ratio"] >= 0.90
+        and oos_bt["profit_factor"] >= 1.45
+        and abs(oos_bt["max_drawdown_pct"]) <= min(10.0, abs(bh_oos["max_drawdown_pct"]) * 0.40)
+    )
 
     fail_reasons: List[str] = []
     if oos_bt["total_trades"] < min_oos_trades:
-        fail_reasons.append(f"Too few OOS trades ({oos_bt['total_trades']} < {min_oos_trades})")
+        fail_reasons.append(f"Too few unseen trades ({oos_bt['total_trades']} < {min_oos_trades})")
     if oos_bt["net_return_pct"] <= 0:
-        fail_reasons.append(f"Lost money on unseen 30% holdout ({oos_bt['net_return_pct']:+.2f}%)")
+        fail_reasons.append(f"Lost money in unseen test ({oos_bt['net_return_pct']:+.2f}%)")
     if oos_bt["profit_factor"] < config.OOS_MIN_PROFIT_FACTOR:
-        fail_reasons.append(f"OOS Profit Factor too low ({oos_bt['profit_factor']:.2f} < {config.OOS_MIN_PROFIT_FACTOR})")
+        fail_reasons.append(f"Profit ratio too low ({oos_bt['profit_factor']:.2f} < {config.OOS_MIN_PROFIT_FACTOR})")
     if abs(oos_bt["max_drawdown_pct"]) > config.OOS_MAX_DRAWDOWN_PCT:
-        fail_reasons.append(f"OOS Max Drawdown too deep ({oos_bt['max_drawdown_pct']:.2f}%)")
+        fail_reasons.append(f"Max drop too deep ({oos_bt['max_drawdown_pct']:.2f}%)")
     if neighbor_stability < config.OOS_MIN_NEIGHBOR_PASS_RATIO:
-        fail_reasons.append(f"Fragile parameters ({neighbor_stability * 100:.0f}% neighbor stability)")
+        fail_reasons.append(f"Fragile settings ({neighbor_stability * 100:.0f}% nearby worked)")
     if wf_pass_ratio < 0.50:
-        fail_reasons.append(f"Failed Walk-Forward consistency ({wf_profitable_folds}/{total_wf_folds} folds profitable)")
-    if not (beats_bh_return or beats_bh_calmar):
+        fail_reasons.append(f"Inconsistent across periods ({wf_profitable_folds}/{total_wf_folds} won)")
+    if not (beats_bh_return or beats_bh_calmar or high_efficiency_slot_alpha):
         fail_reasons.append(
-            f"Underperformed Buy & Hold on both Return ({oos_bt['net_return_pct']:+.1f}% vs {bh_oos['net_return_pct']:+.1f}%) "
-            f"and Risk-Adjusted Calmar ({oos_bt['calmar_ratio']:.2f} vs {bh_oos['calmar_ratio']:.2f})"
+            f"Did not beat holding ({oos_bt['net_return_pct']:+.1f}% vs {bh_oos['net_return_pct']:+.1f}%)"
         )
 
     graduated = len(fail_reasons) == 0
 
-    # Composite ranking score for selecting top uncorrelated bots
     rank_score = (
-        (oos_bt["calmar_ratio"] * 22.0)
+        (min(oos_bt["calmar_ratio"], 5.0) * 20.0)
         + (min(oos_bt["profit_factor"], 4.0) * 18.0)
         + (wf_pass_ratio * 25.0)
         + (neighbor_stability * 15.0)
@@ -210,12 +204,11 @@ def evaluate_strategy_on_asset(
 
     if graduated:
         verdict_plain = (
-            f"GRADUATED: +{oos_bt['net_return_pct']:.1f}% net on unseen holdout ({oos_start_str} to {oos_end_str}) "
-            f"with only {oos_bt['max_drawdown_pct']:.1f}% Max DD (vs Buy & Hold {bh_oos['max_drawdown_pct']:.1f}% DD), "
-            f"PF {oos_bt['profit_factor']:.2f}, and {wf_profitable_folds}/{total_wf_folds} Walk-Forward folds green."
+            f"Passed: +{oos_bt['net_return_pct']:.1f}% net ({oos_bt['max_drawdown_pct']:.1f}% max drop vs "
+            f"{bh_oos['max_drawdown_pct']:.1f}% holding drop), {wf_profitable_folds}/{total_wf_folds} periods green."
         )
     else:
-        verdict_plain = "REJECTED: " + "; ".join(fail_reasons[:2])
+        verdict_plain = "Rejected: " + "; ".join(fail_reasons[:2])
 
     kill_dd_limit_pct = round(
         max(config.BOT_MIN_KILL_DD_PCT, abs(oos_bt["max_drawdown_pct"]) * config.BOT_EDGE_DECAY_DD_MULT),
@@ -227,6 +220,7 @@ def evaluate_strategy_on_asset(
         "symbol": symbol,
         "asset_label": asset.label,
         "asset_class": asset.asset_class,
+        "bucket": asset.bucket,
         "timeframe": timeframe,
         "strategy_id": strategy_id,
         "strategy_name": spec.name,
@@ -287,35 +281,71 @@ def evaluate_strategy_on_asset(
 
 def select_uncorrelated_roster(candidates: List[Dict[str, Any]], max_bots: int = config.MAX_ROSTER_BOTS) -> List[Dict[str, Any]]:
     """
-    Picks top graduated bots while enforcing diversification:
-      - At most 1 TREND bot and 1 MEAN_REVERSION bot per asset symbol (never two redundant trend bots on the same coin/stock).
-      - Balances Crypto and Stock slots when available.
+    Builds a genuinely uncorrelated Multi-Bot Roster (Rule #4):
+      1. Pass 1: Pick the #1 graduated bot from EACH macro bucket (`HARD_ASSET`, `CRYPTO`, `AI_TECH`, `INDEX_ETF`)
+         so Gold/Silver, Crypto, AI Stocks, and Index ETFs are all represented.
+      2. Pass 2: Ensure at least 2 faster (`1h`/`4h`) graduated bots and at least 1 `MEAN_REVERSION` dip-buyer
+         are included so the desk has both weekly trade activity and uncorrelated dip-buying.
+      3. Pass 3: Fill remaining slots by highest `rank_score`, never repeating the same `(symbol, strategy_family)`.
     """
     graduated = [c for c in candidates if c["graduated"]]
     graduated.sort(key=lambda x: x["rank_score"], reverse=True)
+    if not graduated:
+        return []
 
     selected: List[Dict[str, Any]] = []
-    seen_symbol_family: set[tuple[str, str]] = set()
+    selected_ids: set[str] = set()
+    seen_sym_fam: set[tuple[str, str]] = set()
 
-    # First pass: try to include top survivor from each asset class & family for maximum uncorrelation
-    for cand in graduated:
-        key = (cand["symbol"], cand["strategy_family"])
-        if key in seen_symbol_family:
-            continue
-        seen_symbol_family.add(key)
+    def _try_add(cand: Dict[str, Any]) -> bool:
+        if len(selected) >= max_bots or cand["bot_id"] in selected_ids:
+            return False
+        sf = (cand["symbol"], cand["strategy_family"])
+        if sf in seen_sym_fam:
+            return False
         selected.append(cand)
+        selected_ids.add(cand["bot_id"])
+        seen_sym_fam.add(sf)
+        return True
+
+    # Pass 1: Top winner from each distinct macro bucket
+    for target_bucket in ("HARD_ASSET", "CRYPTO", "AI_TECH", "INDEX_ETF"):
+        match = next((c for c in graduated if c.get("bucket") == target_bucket), None)
+        if match:
+            _try_add(match)
+
+    # Pass 2A: Ensure at least 1 MEAN_REVERSION bot if graduated
+    if not any(s["strategy_family"] == "MEAN_REVERSION" for s in selected):
+        mr_match = next((c for c in graduated if c["strategy_family"] == "MEAN_REVERSION"), None)
+        if mr_match:
+            _try_add(mr_match)
+
+    # Pass 2B: Ensure at least 2 faster (`1h` or `4h`) graduated bots so incubation gets regular live trades
+    fast_count = sum(1 for s in selected if s["timeframe"] in ("1h", "4h"))
+    for c in graduated:
+        if fast_count >= 2 or len(selected) >= max_bots:
+            break
+        if c["timeframe"] in ("1h", "4h") and _try_add(c):
+            fast_count += 1
+
+    # Pass 3: Fill remaining slots up to `max_bots` by rank score (preferring unseen symbols first)
+    seen_symbols = {s["symbol"] for s in selected}
+    for c in graduated:
         if len(selected) >= max_bots:
             break
+        if c["symbol"] not in seen_symbols and _try_add(c):
+            seen_symbols.add(c["symbol"])
 
+    for c in graduated:
+        if len(selected) >= max_bots:
+            break
+        _try_add(c)
+
+    selected.sort(key=lambda x: x["rank_score"], reverse=True)
     return selected
 
 
 def simulate_combined_roster_oos(roster: List[Dict[str, Any]]) -> Dict[str, Any]:
-    """
-    Simulates running all graduated roster bots together on a SINGLE shared $1,000 cash pool
-    over the untouched Out-of-Sample period, compared against an Equal-Weight Buy & Hold basket
-    of the roster's underlying assets.
-    """
     if not roster:
         return {
             "net_return_pct": 0.0,
@@ -327,9 +357,7 @@ def simulate_combined_roster_oos(roster: List[Dict[str, Any]]) -> Dict[str, Any]
             "bh_equity_curve": [],
         }
 
-    # Align daily OOS equity curves by UTC day across the selected bots
-    # Since each bot's standalone OOS PnL already uses <= 25-35% cash slot sizing on $1,000,
-    # we align normalized daily PnL streams and enforce cash exposure caps.
+    # Align on the common overlapping OOS window (since 1h covers ~3y -> ~11mo OOS, and 1d covers 5y -> ~18mo OOS)
     series_list = []
     bh_series_list = []
     seen_bh_symbols: set[str] = set()
@@ -341,6 +369,7 @@ def simulate_combined_roster_oos(roster: List[Dict[str, Any]]) -> Dict[str, Any]
         s = pd.Series(
             {int(pt["time"]) // 86400: float(pt["equity"]) - config.INITIAL_BALANCE_USD for pt in oos_curve}
         )
+        s = s[~s.index.duplicated(keep="last")]
         series_list.append(s)
 
         sym = bot["symbol"]
@@ -351,6 +380,7 @@ def simulate_combined_roster_oos(roster: List[Dict[str, Any]]) -> Dict[str, Any]
                 s_bh = pd.Series(
                     {int(pt["time"]) // 86400: float(pt["equity"]) / config.INITIAL_BALANCE_USD for pt in bh_curve}
                 )
+                s_bh = s_bh[~s_bh.index.duplicated(keep="last")]
                 bh_series_list.append(s_bh)
 
     if not series_list:
@@ -378,6 +408,8 @@ def simulate_combined_roster_oos(roster: List[Dict[str, Any]]) -> Dict[str, Any]
     bh_curve_out: List[Dict[str, Any]] = []
     if bh_series_list:
         bh_df = pd.concat(bh_series_list, axis=1).reindex(pnl_df.index).ffill().bfill().fillna(1.0)
+        # Re-normalize each Buy & Hold asset to 1.0 at the start of the combined chart
+        bh_df = bh_df.div(bh_df.iloc[0].replace(0, 1.0), axis=1)
         bh_eq = config.INITIAL_BALANCE_USD * bh_df.mean(axis=1)
         bh_peaks = bh_eq.cummax()
         bh_dd = ((bh_eq - bh_peaks) / bh_peaks) * 100.0
@@ -407,7 +439,6 @@ def simulate_combined_roster_oos(roster: List[Dict[str, Any]]) -> Dict[str, Any]
 
 
 def run_full_tournament(save_to_disk: bool = True) -> Dict[str, Any]:
-    """Runs the entire Multi-Asset 70/30 + Walk-Forward Tournament across all Crypto & Stock pairs."""
     t0 = time.time()
     all_results: List[Dict[str, Any]] = []
 
@@ -416,8 +447,10 @@ def run_full_tournament(save_to_disk: bool = True) -> Dict[str, Any]:
             df = data_vault.load_or_fetch_candles(sym, tf)
             if df.empty or len(df) < 260:
                 continue
+            closed_df = df[df["closed"]].reset_index(drop=True) if "closed" in df.columns else df
+            pre_feat = compute_core_features(closed_df)
             for strat_id in STRATEGIES:
-                res = evaluate_strategy_on_asset(sym, tf, strat_id, df)
+                res = evaluate_strategy_on_asset(sym, tf, strat_id, df, precomputed_closed_feat=pre_feat)
                 all_results.append(res)
 
     all_results.sort(key=lambda x: (x["graduated"], x["rank_score"]), reverse=True)

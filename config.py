@@ -11,7 +11,8 @@ from typing import Dict, List
 from dotenv import load_dotenv
 
 BASE_DIR = Path(__file__).resolve().parent
-load_dotenv(BASE_DIR / ".env")
+ENV_FILE = BASE_DIR / ".env"
+load_dotenv(ENV_FILE)
 
 DATA_DIR = BASE_DIR / "data"
 DATA_DIR.mkdir(parents=True, exist_ok=True)
@@ -21,6 +22,7 @@ RESEARCH_FILE = BASE_DIR / "research_results.json"
 
 HOST = os.getenv("HOST", "127.0.0.1")
 PORT = int(os.getenv("PORT", "8000"))
+DISCORD_WEBHOOK_URL = os.getenv("DISCORD_WEBHOOK_URL", "").strip()
 
 
 @dataclass(frozen=True)
@@ -28,8 +30,9 @@ class AssetProfile:
     symbol: str
     label: str
     asset_class: str          # "CRYPTO" or "STOCK"
+    bucket: str               # "CRYPTO", "AI_TECH", "INDEX_ETF", "HARD_ASSET"
     quote_currency: str
-    fee_rate: float           # Per-side commission / taker fee (decimal, e.g. 0.00075 = 0.075%)
+    fee_rate: float           # Per-side commission / taker fee (decimal)
     slippage_rate: float      # Per-side realistic spread + slippage (decimal)
     max_notional_pct: float   # Max fraction of account equity in one position (gap protection)
     allow_shorts: bool        # Never short single stocks (overnight gap risk)
@@ -38,46 +41,79 @@ class AssetProfile:
 
 
 ASSETS: Dict[str, AssetProfile] = {
+    # --- Bucket 1: 24/7 Major Crypto ---
     "BTCUSDT": AssetProfile(
         symbol="BTCUSDT",
-        label="Bitcoin (BTC)",
+        label="Bitcoin",
         asset_class="CRYPTO",
+        bucket="CRYPTO",
         quote_currency="USDT",
         fee_rate=0.00075,
         slippage_rate=0.00030,
-        max_notional_pct=0.35,
+        max_notional_pct=0.30,
         allow_shorts=False,
         bars_per_year_map={"1h": 8760, "4h": 2190, "1d": 365},
         default_timeframes=["4h", "1d"],
     ),
     "ETHUSDT": AssetProfile(
         symbol="ETHUSDT",
-        label="Ethereum (ETH)",
+        label="Ethereum",
         asset_class="CRYPTO",
+        bucket="CRYPTO",
         quote_currency="USDT",
         fee_rate=0.00075,
         slippage_rate=0.00030,
-        max_notional_pct=0.35,
+        max_notional_pct=0.30,
         allow_shorts=False,
         bars_per_year_map={"1h": 8760, "4h": 2190, "1d": 365},
         default_timeframes=["4h", "1d"],
     ),
     "SOLUSDT": AssetProfile(
         symbol="SOLUSDT",
-        label="Solana (SOL)",
+        label="Solana",
         asset_class="CRYPTO",
+        bucket="CRYPTO",
         quote_currency="USDT",
         fee_rate=0.00075,
         slippage_rate=0.00040,
-        max_notional_pct=0.30,
+        max_notional_pct=0.25,
         allow_shorts=False,
         bars_per_year_map={"1h": 8760, "4h": 2190, "1d": 365},
         default_timeframes=["4h", "1d"],
     ),
+    "BNBUSDT": AssetProfile(
+        symbol="BNBUSDT",
+        label="BNB",
+        asset_class="CRYPTO",
+        bucket="CRYPTO",
+        quote_currency="USDT",
+        fee_rate=0.00075,
+        slippage_rate=0.00035,
+        max_notional_pct=0.25,
+        allow_shorts=False,
+        bars_per_year_map={"1h": 8760, "4h": 2190, "1d": 365},
+        default_timeframes=["4h", "1d"],
+    ),
+    "XRPUSDT": AssetProfile(
+        symbol="XRPUSDT",
+        label="XRP",
+        asset_class="CRYPTO",
+        bucket="CRYPTO",
+        quote_currency="USDT",
+        fee_rate=0.00075,
+        slippage_rate=0.00040,
+        max_notional_pct=0.25,
+        allow_shorts=False,
+        bars_per_year_map={"1h": 8760, "4h": 2190, "1d": 365},
+        default_timeframes=["4h", "1d"],
+    ),
+
+    # --- Bucket 2: AI & Semiconductor / Mega-Cap Tech Stocks ---
     "NVDA": AssetProfile(
         symbol="NVDA",
-        label="NVIDIA (NVDA)",
+        label="NVIDIA",
         asset_class="STOCK",
+        bucket="AI_TECH",
         quote_currency="USD",
         fee_rate=0.00000,
         slippage_rate=0.00050,
@@ -88,8 +124,9 @@ ASSETS: Dict[str, AssetProfile] = {
     ),
     "AMD": AssetProfile(
         symbol="AMD",
-        label="AMD (AMD)",
+        label="AMD",
         asset_class="STOCK",
+        bucket="AI_TECH",
         quote_currency="USD",
         fee_rate=0.00000,
         slippage_rate=0.00050,
@@ -98,14 +135,110 @@ ASSETS: Dict[str, AssetProfile] = {
         bars_per_year_map={"1h": 1764, "1d": 252},
         default_timeframes=["1d", "1h"],
     ),
+    "TSM": AssetProfile(
+        symbol="TSM",
+        label="TSMC",
+        asset_class="STOCK",
+        bucket="AI_TECH",
+        quote_currency="USD",
+        fee_rate=0.00000,
+        slippage_rate=0.00050,
+        max_notional_pct=0.25,
+        allow_shorts=False,
+        bars_per_year_map={"1h": 1764, "1d": 252},
+        default_timeframes=["1d", "1h"],
+    ),
+    "META": AssetProfile(
+        symbol="META",
+        label="Meta Platforms",
+        asset_class="STOCK",
+        bucket="AI_TECH",
+        quote_currency="USD",
+        fee_rate=0.00000,
+        slippage_rate=0.00045,
+        max_notional_pct=0.25,
+        allow_shorts=False,
+        bars_per_year_map={"1h": 1764, "1d": 252},
+        default_timeframes=["1d", "1h"],
+    ),
+    "GOOGL": AssetProfile(
+        symbol="GOOGL",
+        label="Alphabet (Google)",
+        asset_class="STOCK",
+        bucket="AI_TECH",
+        quote_currency="USD",
+        fee_rate=0.00000,
+        slippage_rate=0.00045,
+        max_notional_pct=0.25,
+        allow_shorts=False,
+        bars_per_year_map={"1h": 1764, "1d": 252},
+        default_timeframes=["1d", "1h"],
+    ),
+    "MSFT": AssetProfile(
+        symbol="MSFT",
+        label="Microsoft",
+        asset_class="STOCK",
+        bucket="AI_TECH",
+        quote_currency="USD",
+        fee_rate=0.00000,
+        slippage_rate=0.00040,
+        max_notional_pct=0.25,
+        allow_shorts=False,
+        bars_per_year_map={"1h": 1764, "1d": 252},
+        default_timeframes=["1d", "1h"],
+    ),
+
+    # --- Bucket 3: US Broad Index ETFs ---
     "QQQ": AssetProfile(
         symbol="QQQ",
-        label="Nasdaq 100 ETF (QQQ)",
+        label="Nasdaq 100 ETF",
         asset_class="STOCK",
+        bucket="INDEX_ETF",
         quote_currency="USD",
         fee_rate=0.00000,
         slippage_rate=0.00030,
-        max_notional_pct=0.35,
+        max_notional_pct=0.30,
+        allow_shorts=False,
+        bars_per_year_map={"1h": 1764, "1d": 252},
+        default_timeframes=["1d", "1h"],
+    ),
+    "SPY": AssetProfile(
+        symbol="SPY",
+        label="S&P 500 ETF",
+        asset_class="STOCK",
+        bucket="INDEX_ETF",
+        quote_currency="USD",
+        fee_rate=0.00000,
+        slippage_rate=0.00025,
+        max_notional_pct=0.30,
+        allow_shorts=False,
+        bars_per_year_map={"1h": 1764, "1d": 252},
+        default_timeframes=["1d", "1h"],
+    ),
+
+    # --- Bucket 4: Uncorrelated Safe-Haven / Hard Asset ETFs ---
+    "GLD": AssetProfile(
+        symbol="GLD",
+        label="Gold ETF",
+        asset_class="STOCK",
+        bucket="HARD_ASSET",
+        quote_currency="USD",
+        fee_rate=0.00000,
+        slippage_rate=0.00030,
+        max_notional_pct=0.30,
+        allow_shorts=False,
+        bars_per_year_map={"1h": 1764, "1d": 252},
+        default_timeframes=["1d", "1h"],
+    ),
+    "SLV": AssetProfile(
+        symbol="SLV",
+        label="Silver ETF",
+        asset_class="STOCK",
+        bucket="HARD_ASSET",
+        quote_currency="USD",
+        fee_rate=0.00000,
+        slippage_rate=0.00040,
+        max_notional_pct=0.25,
         allow_shorts=False,
         bars_per_year_map={"1h": 1764, "1d": 252},
         default_timeframes=["1d", "1h"],
@@ -137,8 +270,8 @@ WS_PING_TIMEOUT = 20
 INITIAL_BALANCE_USD = 1000.00
 DEFAULT_RISK_PER_TRADE_PCT = 0.010   # 1.0% risk per trade ($10 on $1,000), zero Martingale
 MIN_NOTIONAL_USD = 25.00
-MAX_TOTAL_EXPOSURE_PCT = 0.95        # Spot/Cash-backed cap (<= 95% cash deployed across all bots, zero leverage wipeouts)
-MAX_OPEN_POSITIONS = 4               # Max simultaneous uncorrelated positions across Crypto + Stocks
+MAX_TOTAL_EXPOSURE_PCT = 0.95        # Cash-backed cap (<= 95% cash deployed across all bots)
+MAX_OPEN_POSITIONS = 5               # Max simultaneous uncorrelated positions
 DAILY_CIRCUIT_BREAKER_PCT = -0.035   # Pause new entries if portfolio drops -3.5% in a single UTC day
 PORTFOLIO_KILL_SWITCH_DD_PCT = -0.12 # Global kill-switch if total equity drops -12.0% from peak
 
@@ -149,19 +282,19 @@ BOT_ROLLING_PF_MIN = 0.80            # Quarantine bot if >= 12 live trades and r
 
 RISK_PROFILES = {
     "SAFE": {
-        "label": "Conservative (0.5% Risk / Trade)",
+        "label": "Low risk ($5 per trade)",
         "risk_per_trade_pct": 0.005,
-        "max_open_positions": 3,
-    },
-    "BALANCED": {
-        "label": "Balanced (1.0% Risk / Trade)",
-        "risk_per_trade_pct": 0.010,
         "max_open_positions": 4,
     },
-    "ACTIVE": {
-        "label": "Growth (1.5% Risk / Trade)",
-        "risk_per_trade_pct": 0.015,
+    "BALANCED": {
+        "label": "Normal risk ($10 per trade)",
+        "risk_per_trade_pct": 0.010,
         "max_open_positions": 5,
+    },
+    "ACTIVE": {
+        "label": "Higher risk ($15 per trade)",
+        "risk_per_trade_pct": 0.015,
+        "max_open_positions": 6,
     },
 }
 
@@ -171,4 +304,4 @@ WALK_FORWARD_FOLDS = 4               # 4 sequential Out-of-Sample Walk-Forward p
 OOS_MIN_PROFIT_FACTOR = 1.25         # Must achieve >= 1.25 Profit Factor on untouched 30% holdout AFTER fees/slippage
 OOS_MAX_DRAWDOWN_PCT = 22.0          # Reject any strategy with > 22% Out-of-Sample Max Drawdown
 OOS_MIN_NEIGHBOR_PASS_RATIO = 0.55   # At least 55% of neighboring parameter sets must also be profitable
-MAX_ROSTER_BOTS = 5                  # Top uncorrelated graduated bots deployed into Paper Incubation
+MAX_ROSTER_BOTS = 8                  # Top 8 uncorrelated graduated bots across Crypto, Stocks, Indices, & Gold/Silver

@@ -35,6 +35,10 @@ class ManualTradeRequest(BaseModel):
     bot_id: Optional[str] = None
 
 
+class DiscordWebhookRequest(BaseModel):
+    webhook_url: str = ""
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     await bot_instance.start()
@@ -179,3 +183,28 @@ async def reset_portfolio() -> Dict[str, Any]:
     bot_instance.portfolio.reset()
     bot_instance.log_event("SYSTEM", f"Paper Wallet reset to ${config.INITIAL_BALANCE_USD:,.2f} starting cash.")
     return bot_instance.get_state_snapshot(include_candles=False)
+
+
+@app.post("/api/discord-webhook")
+async def save_discord_webhook(req: DiscordWebhookRequest) -> Dict[str, Any]:
+    ok = bot_instance.notifier.save_webhook_url(req.webhook_url)
+    if not ok:
+        return {
+            "status": "invalid",
+            "message": "URL must start with https://discord.com/api/webhooks/ (or leave empty to clear).",
+            "state": bot_instance.get_state_snapshot(include_candles=False),
+        }
+    msg = "Discord alerts connected." if bot_instance.notifier.is_configured else "Discord alerts cleared."
+    bot_instance.log_event("SYSTEM", msg)
+    return {"status": "ok", "message": msg, "state": bot_instance.get_state_snapshot(include_candles=False)}
+
+
+@app.post("/api/test-discord")
+async def test_discord_webhook() -> Dict[str, Any]:
+    eq = bot_instance.portfolio.get_total_equity(bot_instance.live_prices)
+    ok, msg = await asyncio.to_thread(
+        bot_instance.notifier.send_sync,
+        "Test Alert Connected",
+        f"Paper Trading Desk is live. Current paper balance: ${eq:,.2f} across {len(bot_instance.roster)} active bots.",
+    )
+    return {"status": "sent" if ok else "error", "message": msg}

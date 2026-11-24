@@ -25,6 +25,7 @@ import websockets
 import config
 import data_vault
 import research_lab
+from notifier import DiscordNotifier
 from portfolio import MultiBotPortfolio
 from strategies import compute_core_features, describe_latest_bar, generate_signals
 
@@ -36,6 +37,7 @@ class QuantIncubationDaemon:
     def __init__(self, auto_load_portfolio: bool = True) -> None:
         self._lock = threading.RLock()
         self.portfolio = MultiBotPortfolio(auto_load=auto_load_portfolio)
+        self.notifier = DiscordNotifier()
         self.tournament_report: Dict[str, Any] = {}
         self.roster: List[Dict[str, Any]] = []
 
@@ -180,18 +182,14 @@ class QuantIncubationDaemon:
         )
         if closed_rec is not None:
             sign = "+" if closed_rec["net_pnl"] >= 0 else ""
-            self.log_event(
-                "RISK",
-                f"{sym} ({strat_name}) closed at ${closed_rec['exit_price']:,.2f} ({closed_rec['reason_plain']}): {sign}${closed_rec['net_pnl']:.2f} net.",
-                bot_id=bid,
-            )
+            msg_close = f"{sym} ({strat_name}) closed at ${closed_rec['exit_price']:,.2f} ({closed_rec['reason_plain']}): {sign}${closed_rec['net_pnl']:.2f} net."
+            self.log_event("RISK", msg_close, bot_id=bid)
+            self.notifier.notify_async("Paper Trade Closed", msg_close)
             st = self.portfolio.bot_stats.get(bid, {})
             if st.get("quarantined"):
-                self.log_event(
-                    "KILL_SWITCH",
-                    f"{sym} ({strat_name}) turned off automatically: {st.get('quarantine_reason')}",
-                    bot_id=bid,
-                )
+                msg_q = f"{sym} ({strat_name}) turned off automatically: {st.get('quarantine_reason')}"
+                self.log_event("KILL_SWITCH", msg_q, bot_id=bid)
+                self.notifier.notify_async("Bot Kill-Switch Triggered", msg_q)
 
         # 2. Strict Closed-Bar -> Next-Bar-Open entry execution
         if desc.get("entry_signal") and self.acted_signal_bars.get(bid) != eval_bar_t:
@@ -222,12 +220,12 @@ class QuantIncubationDaemon:
                 live_prices=self.live_prices,
             )
             if pos is not None:
-                self.log_event(
-                    "EXECUTION",
-                    f"[{sym} · {strat_name}] Filled LONG at Next-Bar Open ${pos['entry_price']:,.2f} "
-                    f"(Notional ${pos['notional_usd']:,.2f}, Stop ${pos['stop_loss']:,.2f}, Risk ${pos['risk_usd']:.2f}).",
-                    bot_id=bid,
+                msg_open = (
+                    f"Bought {sym} ({strat_name}) at Next-Bar Open ${pos['entry_price']:,.2f} "
+                    f"(Size ${pos['notional_usd']:,.2f}, Stop ${pos['stop_loss']:,.2f}, Risk ${pos['risk_usd']:.2f})."
                 )
+                self.log_event("EXECUTION", msg_open, bot_id=bid)
+                self.notifier.notify_async("Paper Buy Filled", msg_open)
 
     def process_crypto_ws_kline(self, symbol: str, kline: Dict[str, Any]) -> None:
         """Processes real Binance WebSocket ticks for Crypto bots — zero synthetic/random ticks."""
@@ -498,6 +496,8 @@ class QuantIncubationDaemon:
                     "live_price": self.live_prices.get(b["symbol"], 0.0),
                     "live_headline": live_st.get("headline", "Ready"),
                     "live_plain": live_st.get("plain_english", ""),
+                    "above_macro_trend": bool(live_st.get("above_macro_trend", False)),
+                    "readiness_pct": float(live_st.get("readiness_pct", 50.0)),
                     "live_indicators": live_st.get("indicators", {}),
                     "incubation_stats": st,
                     "open_position": open_pos,
@@ -515,6 +515,8 @@ class QuantIncubationDaemon:
                 "timestamp": datetime.now(timezone.utc).strftime("%H:%M:%S UTC"),
                 "autonomous_enabled": self.portfolio.autonomous_enabled,
                 "keep_awake_active": self.keep_awake_active,
+                "discord_configured": self.notifier.is_configured,
+                "discord_masked": self.notifier.masked_url(),
                 "ws_connected": self.ws_connected,
                 "feed_source": self.feed_source,
                 "uptime_formatted": self._format_uptime(),

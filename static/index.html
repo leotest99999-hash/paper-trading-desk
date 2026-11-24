@@ -31,7 +31,13 @@
       box-sizing: border-box;
       margin: 0;
       padding: 0;
+      scrollbar-width: thin;
+      scrollbar-color: #343c4a #13161b;
     }
+
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #13161b; }
+    ::-webkit-scrollbar-thumb { background: #343c4a; border-radius: 3px; }
 
     body {
       font-family: 'IBM Plex Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
@@ -115,7 +121,7 @@
     .controls-group {
       display: flex;
       align-items: center;
-      gap: 8px;
+      gap: 6px;
       flex-wrap: wrap;
     }
 
@@ -487,7 +493,47 @@
     .bot-list {
       margin-top: 10px;
       border: 1px solid var(--line);
-      divide-y: 1px solid var(--line);
+      max-height: 355px;
+      overflow-y: auto;
+    }
+
+    .drawer-bar {
+      background: var(--bg-subtle);
+      border-bottom: 1px solid var(--line);
+      padding: 10px 16px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      font-size: 12px;
+      color: var(--text-secondary);
+    }
+
+    .text-input {
+      background: var(--bg-app);
+      border: 1px solid var(--line-strong);
+      border-radius: var(--radius);
+      color: var(--text-primary);
+      font-family: 'IBM Plex Mono', monospace;
+      font-size: 12px;
+      padding: 6px 10px;
+      min-width: 340px;
+    }
+
+    .mini-bar-bg {
+      width: 54px;
+      height: 4px;
+      background: var(--bg-app);
+      border: 1px solid var(--line);
+      display: inline-block;
+      vertical-align: middle;
+      margin-right: 6px;
+    }
+
+    .mini-bar-fill {
+      height: 100%;
+      background: var(--accent);
     }
 
     .bot-row {
@@ -636,23 +682,30 @@
       <h1 class="app-title">Paper Trading Desk</h1>
       <div class="status-line">
         <span id="ws-dot" class="dot"></span>
-        <span id="feed-source" class="num">Connecting to market data...</span>
+        <span id="feed-source" class="num">Connecting...</span>
         <span class="sep">|</span>
-        <span id="uptime-pill" class="num">Uptime 00h 00m 00s</span>
-        <span class="sep">|</span>
-        <span id="last-update" class="num">00:00:00 UTC</span>
+        <span id="uptime-pill" class="num">00h 00m 00s</span>
+        <span id="last-update" class="hidden"></span>
       </div>
     </div>
 
     <div class="controls-group">
+      <button onclick="toggleDrawer('guide')" class="btn">
+        How this works
+      </button>
+
+      <button id="discord-btn" onclick="toggleDrawer('discord')" class="btn">
+        Discord alerts: Off
+      </button>
+
       <button id="keep-awake-btn" onclick="toggleKeepAwake()" class="btn" title="Prevents Windows from sleeping while bots watch the market">
         Keep PC awake: On
       </button>
 
       <select id="risk-select" onchange="changeRiskProfile(this.value)" class="ctrl-select" aria-label="Risk per trade">
-        <option value="SAFE">Low risk ($5 per trade)</option>
-        <option value="BALANCED" selected>Normal risk ($10 per trade)</option>
-        <option value="ACTIVE">Higher risk ($15 per trade)</option>
+        <option value="SAFE">Low risk ($5/trade)</option>
+        <option value="BALANCED" selected>Normal risk ($10/trade)</option>
+        <option value="ACTIVE">Higher risk ($15/trade)</option>
       </select>
 
       <button id="autopilot-btn" onclick="toggleAutonomous()" class="btn btn-active-state">
@@ -660,14 +713,36 @@
       </button>
 
       <button id="rerun-btn" onclick="rerunTournament()" class="btn">
-        Re-run 5-year test
+        Re-test 90 bots
       </button>
 
       <button onclick="resetPortfolio()" class="btn">
-        Reset $1,000 wallet
+        Reset $1,000
       </button>
     </div>
   </header>
+
+  <!-- QUICK PLAIN-ENGLISH GUIDE BAR (COLLAPSED BY DEFAULT) -->
+  <div id="guide-drawer" class="drawer-bar hidden">
+    <div style="display:flex; flex-wrap:wrap; gap:18px;">
+      <span><strong style="color:var(--text-primary);">1. Grey line:</strong> Safety filter. Below it = bot stays in cash. Above it = green light to hunt trades.</span>
+      <span><strong style="color:var(--text-primary);">2. Blue line:</strong> Buy trigger. When a candle closes above this roof in an uptrend, the bot buys at the next open.</span>
+      <span><strong style="color:var(--text-primary);">3. Gold line:</strong> Profit lock. Trails behind winning trades and sells automatically when price drops through it.</span>
+    </div>
+    <button onclick="toggleDrawer('guide')" class="btn">Hide</button>
+  </div>
+
+  <!-- DISCORD WEBHOOK DRAWER (COLLAPSED BY DEFAULT) -->
+  <div id="discord-drawer" class="drawer-bar hidden">
+    <div style="display:flex; flex-wrap:wrap; align-items:center; gap:8px;">
+      <span style="color:var(--text-primary); font-weight:500;">Discord webhook URL:</span>
+      <input id="discord-input" type="password" class="text-input" placeholder="https://discord.com/api/webhooks/..." />
+      <button onclick="saveDiscordWebhook()" class="btn btn-primary">Save webhook</button>
+      <button onclick="testDiscordAlert()" class="btn">Send test ping</button>
+      <span id="discord-status-note" class="num">Not connected</span>
+    </div>
+    <button onclick="toggleDrawer('discord')" class="btn">Close</button>
+  </div>
 
   <!-- 4-COLUMN ACCOUNT METRICS STRIP -->
   <section class="metrics-strip">
@@ -702,8 +777,8 @@
 
     <div class="metric-cell">
       <div class="metric-header">
-        <span>Past 1.5-year unseen test (5 bots)</span>
-        <span id="grad-count-badge" class="num">9 of 36 passed</span>
+        <span id="oos-card-label">Past unseen test (active bots)</span>
+        <span id="grad-count-badge" class="num">24 of 90 passed</span>
       </div>
       <div class="metric-main">
         <span id="kpi-oos-ret" class="metric-value num text-up">+20.54%</span>
@@ -771,18 +846,18 @@
         <div class="pane-head">
           <div class="seg-group">
             <button id="view-tab-curve" onclick="setResearchTab('curve')" class="seg-btn active">Past test vs holding</button>
-            <button id="view-tab-table" onclick="setResearchTab('table')" class="seg-btn">All 36 tested bots</button>
+            <button id="view-tab-table" onclick="setResearchTab('table')" class="seg-btn">All 90 tested bots</button>
           </div>
 
           <div id="curve-controls" class="seg-group">
-            <button id="oos-mode-combined" onclick="setOosChartMode('combined')" class="seg-btn active">5 active bots combined</button>
+            <button id="oos-mode-combined" onclick="setOosChartMode('combined')" class="seg-btn active">Active bots combined</button>
             <button id="oos-mode-single" onclick="setOosChartMode('single')" class="seg-btn">Selected bot only</button>
           </div>
 
           <div id="table-controls" class="seg-group hidden">
-            <button id="flt-grad" onclick="setTableFilter('grad')" class="seg-btn active">Passed (9)</button>
-            <button id="flt-all" onclick="setTableFilter('all')" class="seg-btn">All (36)</button>
-            <button id="flt-rej" onclick="setTableFilter('rej')" class="seg-btn">Rejected (27)</button>
+            <button id="flt-grad" onclick="setTableFilter('grad')" class="seg-btn active">Passed (24)</button>
+            <button id="flt-all" onclick="setTableFilter('all')" class="seg-btn">All (90)</button>
+            <button id="flt-rej" onclick="setTableFilter('rej')" class="seg-btn">Rejected (66)</button>
           </div>
         </div>
 
@@ -836,8 +911,8 @@
       <div class="pane">
         <div class="pane-head">
           <div>
-            <h3 class="pane-title">Active bots (5)</h3>
-            <p class="pane-subtitle">Click a bot to view its chart. Auto-stops if losses pass its limit.</p>
+            <h3 id="roster-title" class="pane-title">Active bots (8)</h3>
+            <p class="pane-subtitle">Sorted by closest to a trade. Click any row to view its chart.</p>
           </div>
         </div>
         <div id="roster-list" class="bot-list"></div>
@@ -1000,10 +1075,11 @@
       let stratCurve = [], bhCurve = [];
       if (oosChartMode === 'combined' && tSum.combined_roster_oos) {
         const c = tSum.combined_roster_oos;
+        const nActive = (appState.roster || []).length || 8;
         stratCurve = c.equity_curve || [];
         bhCurve = c.bh_equity_curve || [];
         document.getElementById('oos-subtitle').textContent =
-          `5 active bots on $1,000: +${c.net_return_pct}% (max drop ${c.max_drawdown_pct}%) vs buying & holding ${c.bh_basket_return_pct}% (max drop ${c.bh_basket_max_dd_pct}%)`;
+          `${nActive} active bots on $1,000: +${c.net_return_pct}% (max drop ${c.max_drawdown_pct}%) vs buying & holding ${c.bh_basket_return_pct}% (max drop ${c.bh_basket_max_dd_pct}%)`;
       } else if (appState.selected_bot && appState.selected_bot.out_of_sample) {
         const oos = appState.selected_bot.out_of_sample;
         stratCurve = oos.equity_curve || [];
@@ -1028,6 +1104,13 @@
       document.getElementById('ws-dot').className = state.ws_connected ? 'dot' : 'dot offline';
 
       document.getElementById('keep-awake-btn').textContent = `Keep PC awake: ${state.keep_awake_active ? 'On' : 'Off'}`;
+      const discBtn = document.getElementById('discord-btn');
+      discBtn.textContent = `Discord alerts: ${state.discord_configured ? 'On' : 'Off'}`;
+      discBtn.className = state.discord_configured ? 'btn btn-active-state' : 'btn';
+      document.getElementById('discord-status-note').textContent = state.discord_configured
+        ? `Connected (${state.discord_masked})`
+        : 'Not connected';
+
       const autoBtn = document.getElementById('autopilot-btn');
       autoBtn.textContent = `Auto-trade: ${state.autonomous_enabled ? 'On' : 'Paused'}`;
       autoBtn.className = state.autonomous_enabled ? 'btn btn-active-state' : 'btn btn-paused-state';
@@ -1058,7 +1141,18 @@
         killBadge.className = 'tag tag-pass';
       }
 
-      document.getElementById('grad-count-badge').textContent = `${tSum.total_graduated || 0} of ${tSum.total_tested || 0} passed`;
+      const nRoster = (state.roster || []).length;
+      const totTested = tSum.total_tested || 0;
+      const totGrad = tSum.total_graduated || 0;
+      const totRej = tSum.total_rejected || 0;
+      document.getElementById('oos-card-label').textContent = `Past unseen test (${nRoster} bots)`;
+      document.getElementById('roster-title').textContent = `Active bots (${nRoster})`;
+      document.getElementById('view-tab-table').textContent = `All ${totTested} tested bots`;
+      document.getElementById('flt-grad').textContent = `Passed (${totGrad})`;
+      document.getElementById('flt-all').textContent = `All (${totTested})`;
+      document.getElementById('flt-rej').textContent = `Rejected (${totRej})`;
+
+      document.getElementById('grad-count-badge').textContent = `${totGrad} of ${totTested} passed`;
       document.getElementById('kpi-oos-ret').textContent = `${comb.net_return_pct >= 0 ? '+' : ''}${comb.net_return_pct || 0}%`;
       document.getElementById('kpi-bh-ret').textContent = `${comb.bh_basket_return_pct >= 0 ? '+' : ''}${comb.bh_basket_return_pct || 0}%`;
       document.getElementById('kpi-oos-dd').textContent = `${comb.max_drawdown_pct || 0}%`;
@@ -1115,15 +1209,18 @@
         }
       }
 
-      // Active Bots List
+      // Active Bots List (sorted so bots closest to firing sit at the top)
+      const sortedRoster = (state.roster || []).slice().sort((a, b) => (b.readiness_pct || 0) - (a.readiness_pct || 0));
       const rosterEl = document.getElementById('roster-list');
-      rosterEl.innerHTML = (state.roster || []).map(b => {
+      rosterEl.innerHTML = sortedRoster.map(b => {
         const st = b.incubation_stats || {};
         const isSel = state.selected_bot_id === b.bot_id;
         const oos = b.out_of_sample || {};
         const tagCls = st.quarantined ? 'tag tag-fail' : (st.enabled !== false ? 'tag tag-pass' : 'tag');
         const tagTxt = st.quarantined ? 'Killed' : (st.enabled !== false ? 'On' : 'Paused');
-        const famLabel = b.strategy_family === 'MEAN_REVERSION' ? 'Dip buyer' : 'Breakout';
+        const famLabel = b.strategy_family === 'MEAN_REVERSION' ? 'Dip buyer' : 'Trend';
+        const rPct = Math.max(4, Math.min(100, Number(b.readiness_pct || 40)));
+        const rColor = b.above_macro_trend ? 'var(--up)' : (rPct >= 68 ? 'var(--warn)' : 'var(--line-strong)');
         return `
           <div onclick="selectBot('${b.bot_id}')" class="bot-row ${isSel ? 'selected' : ''}">
             <div class="bot-row-top">
@@ -1141,9 +1238,12 @@
             </div>
             <div class="bot-row-stats num">
               <span>Past test: <strong class="text-up">+${oos.net_return_pct}%</strong> (hold ${oos.bh_return_pct >= 0 ? '+' : ''}${oos.bh_return_pct}%)</span>
-              <span>Auto-off at <strong class="text-down">-${b.kill_dd_limit_pct}%</strong></span>
+              <span>Auto-off <strong class="text-down">-${b.kill_dd_limit_pct}%</strong></span>
             </div>
-            <div class="bot-status-note">${cleanText(b.live_headline || '')}</div>
+            <div class="bot-status-note">
+              <span class="mini-bar-bg"><span class="mini-bar-fill" style="width:${rPct}%; background:${rColor};"></span></span>
+              <span>${cleanText(b.live_headline || '')}</span>
+            </div>
           </div>
         `;
       }).join('');
@@ -1314,17 +1414,50 @@
 
     async function rerunTournament() {
       const btn = document.getElementById('rerun-btn');
-      btn.textContent = 'Testing 36 bots...';
+      btn.textContent = 'Testing 90 bots...';
       btn.disabled = true;
       try {
         const r = await fetch('/api/rerun-tournament', { method: 'POST' });
         const data = await r.json();
         if (data.state) renderState(data.state, true);
-        showToast('Finished 5-year test');
+        showToast('Finished 90-bot test');
       } finally {
-        btn.textContent = 'Re-run 5-year test';
+        btn.textContent = 'Re-test 90 bots';
         btn.disabled = false;
       }
+    }
+
+    function toggleDrawer(which) {
+      const g = document.getElementById('guide-drawer');
+      const d = document.getElementById('discord-drawer');
+      if (which === 'guide') {
+        g.classList.toggle('hidden');
+        d.classList.add('hidden');
+      } else {
+        d.classList.toggle('hidden');
+        g.classList.add('hidden');
+      }
+    }
+
+    async function saveDiscordWebhook() {
+      const val = document.getElementById('discord-input').value.trim();
+      const r = await fetch('/api/discord-webhook', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ webhook_url: val }),
+      });
+      const data = await r.json();
+      if (data.state) renderState(data.state, false);
+      if (data.status === 'ok') {
+        document.getElementById('discord-input').value = '';
+      }
+      showToast(data.message || 'Updated Discord settings');
+    }
+
+    async function testDiscordAlert() {
+      const r = await fetch('/api/test-discord', { method: 'POST' });
+      const data = await r.json();
+      showToast(data.status === 'sent' ? 'Sent test message to Discord' : (data.message || 'Discord not connected'));
     }
 
     async function resetPortfolio() {

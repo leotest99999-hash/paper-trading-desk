@@ -284,26 +284,38 @@ def describe_latest_bar(
     exit_sig = bool(r_sig["exit_long"])
     spec = STRATEGIES[strategy_id]
 
+    trend_gap_pct = ((closed_price - sma_150) / max(sma_150, 1e-9)) * 100.0
+    fast_lvl = float(r_sig["line_fast"])
+    slow_lvl = float(r_sig["line_slow"])
+
     if entry_sig:
+        readiness_pct = 100.0
         headline = f"Buy signal ready at ${closed_price:,.2f}"
-        plain = f"{spec.name} rules passed on the last finished candle. Waiting for next candle open to buy."
+        plain = f"{spec.name} rules passed on the last finished candle. Queued to buy at next candle open."
     elif not above_regime:
-        headline = "Waiting in cash (market in downtrend)"
+        # Closer to 0% below sma_150 -> higher readiness (e.g. -3% -> 72%, -25% -> 10%)
+        readiness_pct = max(5.0, min(80.0, 85.0 - abs(trend_gap_pct) * 3.0))
+        headline = f"In cash ({abs(trend_gap_pct):.1f}% below ${sma_150:,.2f} safety line)"
         plain = (
-            f"Price (${closed_price:,.2f}) is below its 150-bar safety average (${sma_150:,.2f}). "
-            f"This bot stays in cash until the uptrend comes back."
+            f"Latest close (${closed_price:,.2f}) needs +{abs(trend_gap_pct):.1f}% to reclaim its 150-bar average "
+            f"(${sma_150:,.2f}) before this bot turns green."
         )
     else:
         if strategy_id == "panic_reversion":
-            headline = f"Watching for a sharp dip (RSI-3 at {rsi_3:.0f})"
+            dip_gap_pct = max(0.0, ((closed_price - slow_lvl) / max(closed_price, 1e-9)) * 100.0)
+            readiness_pct = max(82.0, min(98.0, 98.0 - dip_gap_pct * 2.5))
+            headline = f"Green light: buys dip under ${slow_lvl:,.2f} (RSI-3: {rsi_3:.0f})"
             plain = (
-                f"Long-term trend is up. Bot only buys if price drops below ${float(r_sig['line_slow']):,.2f} "
-                f"with RSI-3 under {params.get('rsi_panic', 18)}."
+                f"Long-term uptrend is healthy (+{trend_gap_pct:.1f}% above safety line). "
+                f"Bot buys if price flushes {dip_gap_pct:.1f}% down to ${slow_lvl:,.2f} with RSI-3 under {params.get('rsi_panic', 18)}."
             )
         else:
-            headline = f"Uptrend healthy, breakout level at ${float(r_sig['line_fast']):,.2f}"
+            brk_gap_pct = max(0.0, ((fast_lvl - closed_price) / max(closed_price, 1e-9)) * 100.0)
+            readiness_pct = max(82.0, min(99.0, 99.0 - brk_gap_pct * 2.0))
+            headline = f"Green light: {brk_gap_pct:.1f}% away from ${fast_lvl:,.2f} breakout"
             plain = (
-                f"Price is above the 150-bar average. Bot buys if a candle closes above ${float(r_sig['line_fast']):,.2f}."
+                f"Long-term uptrend is healthy (+{trend_gap_pct:.1f}% above safety line). "
+                f"Bot buys as soon as a candle closes above ${fast_lvl:,.2f}."
             )
 
     return {
@@ -313,6 +325,8 @@ def describe_latest_bar(
         "entry_signal": entry_sig,
         "exit_signal": exit_sig,
         "above_macro_trend": above_regime,
+        "trend_gap_pct": round(trend_gap_pct, 2),
+        "readiness_pct": round(readiness_pct, 1),
         "headline": headline,
         "plain_english": plain,
         "indicators": {

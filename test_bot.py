@@ -56,7 +56,7 @@ def _synthetic_trend_df(n: int = 420) -> pd.DataFrame:
 def test_rule1_zero_llm_in_runtime_code():
     base = Path(config.BASE_DIR)
     assert not (base / "ai_agent.py").exists()
-    for py_name in ("config.py", "data_vault.py", "risk_engine.py", "strategies.py", "research_lab.py", "portfolio.py", "bot.py", "server.py"):
+    for py_name in ("config.py", "data_vault.py", "risk_engine.py", "strategies.py", "research_lab.py", "portfolio.py", "notifier.py", "bot.py", "server.py"):
         src = (base / py_name).read_text(encoding="utf-8")
         assert "google.genai" not in src
         assert "generate_content" not in src
@@ -199,10 +199,15 @@ def test_fastapi_endpoints_and_dashboard(tmp_path):
             r_state = client.get("/api/state")
             assert r_state.status_code == 200
             st = r_state.json()
-            assert len(st["roster"]) >= 1
-            assert st["tournament_summary"]["total_tested"] == 36
-            assert st["tournament_summary"]["total_graduated"] >= 1
+            assert len(st["roster"]) >= 5
+            assert st["tournament_summary"]["total_tested"] == 90
+            assert st["tournament_summary"]["total_graduated"] >= 10
             assert len(st["candles"]) > 30
+            assert "readiness_pct" in st["roster"][0]
+
+            r_disc_bad = client.post("/api/discord-webhook", json={"webhook_url": "http://bad-url.example"})
+            assert r_disc_bad.status_code == 200
+            assert r_disc_bad.json()["status"] == "invalid"
 
             first_bot_id = st["roster"][0]["bot_id"]
             r_sel = client.post("/api/select-bot", json={"bot_id": first_bot_id})
