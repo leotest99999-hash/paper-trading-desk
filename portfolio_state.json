@@ -3,7 +3,7 @@
   "cash_balance": 1000.0,
   "peak_equity": 1000.0,
   "day_start_equity": 1000.0,
-  "current_utc_day": "2026-11-23",
+  "current_utc_day": "2026-11-24",
   "total_fees_paid": 0.0,
   "global_kill_switch": false,
   "risk_profile": "BALANCED",
@@ -116,7 +116,7 @@
   "chart_markers": [],
   "equity_history": [
     {
-      "time": 1795448464,
+      "time": 1795541394,
       "equity": 1000.0
     }
   ]

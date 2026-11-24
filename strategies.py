@@ -285,26 +285,25 @@ def describe_latest_bar(
     spec = STRATEGIES[strategy_id]
 
     if entry_sig:
-        headline = f"BUY Signal Triggered on Closed Bar (${closed_price:,.2f})"
-        plain = f"{spec.name} rules lined up on the closed candle — queued for Next-Bar Open execution."
+        headline = f"Buy signal ready at ${closed_price:,.2f}"
+        plain = f"{spec.name} rules passed on the last finished candle. Waiting for next candle open to buy."
     elif not above_regime:
-        headline = "Sitting Safely in Cash (Below Macro Trend)"
+        headline = "Waiting in cash (market in downtrend)"
         plain = (
-            f"Price (${closed_price:,.2f}) is below the 150-bar safety line (${sma_150:,.2f}). "
-            f"Bot stays on the sidelines during downtrends."
+            f"Price (${closed_price:,.2f}) is below its 150-bar safety average (${sma_150:,.2f}). "
+            f"This bot stays in cash until the uptrend comes back."
         )
     else:
         if strategy_id == "panic_reversion":
-            headline = f"Uptrend Healthy — Waiting for Panic Dip (RSI-3: {rsi_3:.0f})"
+            headline = f"Watching for a sharp dip (RSI-3 at {rsi_3:.0f})"
             plain = (
-                f"Big trend is up, so bot is watching for a sharp flush below ${float(r_sig['line_slow']):,.2f} "
-                f"with RSI-3 <= {params.get('rsi_panic', 18)}."
+                f"Long-term trend is up. Bot only buys if price drops below ${float(r_sig['line_slow']):,.2f} "
+                f"with RSI-3 under {params.get('rsi_panic', 18)}."
             )
         else:
-            headline = f"Uptrend Active — Watching Breakout Level (${float(r_sig['line_fast']):,.2f})"
+            headline = f"Uptrend healthy, breakout level at ${float(r_sig['line_fast']):,.2f}"
             plain = (
-                f"Price is above the 150-bar trend line (ADX {adx_14:.0f}). "
-                f"Waiting for a clean closed-candle breakout."
+                f"Price is above the 150-bar average. Bot buys if a candle closes above ${float(r_sig['line_fast']):,.2f}."
             )
 
     return {

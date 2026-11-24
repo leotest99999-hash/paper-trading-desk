@@ -1,324 +1,889 @@
 <!DOCTYPE html>
-<html lang="en" class="dark">
+<html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Quant Incubation Lab — Deterministic Crypto + AI Stocks</title>
-  <script src="https://cdn.tailwindcss.com"></script>
+  <title>Paper Trading Desk</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet" />
   <script src="https://unpkg.com/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/notyf@3/notyf.min.css" />
-  <script src="https://cdn.jsdelivr.net/npm/notyf@3/notyf.min.js"></script>
   <style>
-    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap');
+    :root {
+      --bg-app: #0d0f12;
+      --bg-panel: #13161b;
+      --bg-subtle: #181c23;
+      --bg-hover: #1e232c;
+      --line: #262c36;
+      --line-strong: #343c4a;
+      --text-primary: #f2f4f8;
+      --text-secondary: #a2aab8;
+      --text-dim: #737c8c;
+      --accent: #3b82f6;
+      --accent-hover: #2563eb;
+      --up: #26a66b;
+      --down: #e04f5f;
+      --warn: #d99b26;
+      --radius: 4px;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
     body {
-      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
-      background-color: #070b14;
-      color: #e2e8f0;
+      font-family: 'IBM Plex Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      background-color: var(--bg-app);
+      color: var(--text-primary);
+      font-size: 13px;
+      line-height: 1.45;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      -webkit-font-smoothing: antialiased;
     }
-    .mono { font-family: 'JetBrains Mono', monospace; }
-    .glass-card {
-      background: rgba(15, 23, 42, 0.84);
-      backdrop-filter: blur(12px);
-      border: 1px solid rgba(51, 65, 85, 0.65);
+
+    .num {
+      font-family: 'IBM Plex Mono', monospace;
+      font-variant-numeric: tabular-nums;
     }
-    ::-webkit-scrollbar { width: 6px; height: 6px; }
-    ::-webkit-scrollbar-track { background: #0f172a; }
-    ::-webkit-scrollbar-thumb { background: #334155; border-radius: 3px; }
+
+    button, select {
+      font-family: inherit;
+      font-size: 12px;
+      color: var(--text-primary);
+    }
+
+    button:focus-visible, select:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 1px;
+    }
+
+    /* Top Workspace Bar */
+    .topbar {
+      background: var(--bg-panel);
+      border-bottom: 1px solid var(--line);
+      padding: 10px 16px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .brand-group {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      flex-wrap: wrap;
+    }
+
+    .app-title {
+      font-size: 15px;
+      font-weight: 600;
+      color: var(--text-primary);
+      letter-spacing: -0.01em;
+    }
+
+    .status-line {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      color: var(--text-secondary);
+      font-size: 12px;
+    }
+
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--up);
+      display: inline-block;
+      flex-shrink: 0;
+    }
+
+    .dot.offline {
+      background: var(--warn);
+    }
+
+    .sep {
+      color: var(--line-strong);
+    }
+
+    .controls-group {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .ctrl-select {
+      background: var(--bg-subtle);
+      border: 1px solid var(--line-strong);
+      border-radius: var(--radius);
+      padding: 6px 10px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+
+    .ctrl-select:hover {
+      background: var(--bg-hover);
+    }
+
+    .btn {
+      background: var(--bg-subtle);
+      border: 1px solid var(--line-strong);
+      border-radius: var(--radius);
+      padding: 6px 11px;
+      font-weight: 500;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+
+    .btn:hover {
+      background: var(--bg-hover);
+      border-color: #465063;
+    }
+
+    .btn:active {
+      background: #252b36;
+    }
+
+    .btn:disabled {
+      color: var(--text-dim);
+      cursor: not-allowed;
+    }
+
+    .btn-primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #ffffff;
+    }
+
+    .btn-primary:hover {
+      background: var(--accent-hover);
+      border-color: var(--accent-hover);
+    }
+
+    .btn-active-state {
+      background: #172b22;
+      border-color: #254d3b;
+      color: #6ee7b7;
+    }
+
+    .btn-active-state:hover {
+      background: #1d362b;
+      border-color: #2f634c;
+    }
+
+    .btn-paused-state {
+      background: #2b2315;
+      border-color: #4f3d1d;
+      color: #fcd34d;
+    }
+
+    /* Account Strip: 1px Hairline Grid */
+    .metrics-strip {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      background: var(--line);
+      gap: 1px;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .metric-cell {
+      background: var(--bg-panel);
+      padding: 12px 16px;
+    }
+
+    .metric-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      color: var(--text-secondary);
+      font-size: 12px;
+      margin-bottom: 4px;
+    }
+
+    .metric-main {
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+    }
+
+    .metric-value {
+      font-size: 20px;
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+
+    .metric-sub {
+      margin-top: 6px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      color: var(--text-secondary);
+    }
+
+    .meter-track {
+      width: 100%;
+      height: 5px;
+      background: var(--bg-subtle);
+      border: 1px solid var(--line);
+      border-radius: 2px;
+      margin-top: 7px;
+      overflow: hidden;
+    }
+
+    .meter-fill {
+      height: 100%;
+      background: var(--up);
+    }
+
+    .text-up { color: var(--up); }
+    .text-down { color: var(--down); }
+    .text-warn { color: var(--warn); }
+    .text-sec { color: var(--text-secondary); }
+
+    /* Main Split Desk */
+    .workspace {
+      flex: 1;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 390px;
+      background: var(--line);
+      gap: 1px;
+    }
+
+    .col-main {
+      background: var(--bg-app);
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+      background: var(--line);
+    }
+
+    .col-side {
+      background: var(--line);
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+    }
+
+    .pane {
+      background: var(--bg-panel);
+      padding: 14px 16px;
+    }
+
+    .pane-fill {
+      flex: 1;
+    }
+
+    .pane-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .pane-title {
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+
+    .pane-subtitle {
+      font-size: 12px;
+      color: var(--text-secondary);
+      margin-top: 2px;
+    }
+
+    /* Chart Legend & Canvas */
+    .chart-meta {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 16px;
+      padding: 8px 0;
+      font-size: 12px;
+      color: var(--text-secondary);
+    }
+
+    .legend-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .legend-swatch {
+      width: 12px;
+      height: 2px;
+      display: inline-block;
+    }
+
+    .chart-box {
+      width: 100%;
+      height: 330px;
+      border: 1px solid var(--line);
+      background: #0f1217;
+    }
+
+    .chart-box-sm {
+      width: 100%;
+      height: 192px;
+      border: 1px solid var(--line);
+      background: #0f1217;
+    }
+
+    .plain-note {
+      margin-top: 10px;
+      padding: 8px 12px;
+      background: var(--bg-subtle);
+      border-left: 3px solid var(--line-strong);
+      color: var(--text-secondary);
+      font-size: 12px;
+    }
+
+    /* Segmented Tabs */
+    .seg-group {
+      display: inline-flex;
+      background: var(--bg-app);
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      padding: 2px;
+      gap: 2px;
+    }
+
+    .seg-btn {
+      background: transparent;
+      border: none;
+      padding: 4px 10px;
+      border-radius: 2px;
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--text-secondary);
+      cursor: pointer;
+    }
+
+    .seg-btn:hover {
+      color: var(--text-primary);
+    }
+
+    .seg-btn.active {
+      background: var(--bg-hover);
+      color: var(--text-primary);
+    }
+
+    /* Walk-forward 4-period row */
+    .folds-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 8px;
+      margin-top: 10px;
+    }
+
+    .fold-box {
+      background: var(--bg-subtle);
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      padding: 8px 10px;
+    }
+
+    .fold-top {
+      display: flex;
+      justify-content: space-between;
+      font-size: 12px;
+      font-weight: 500;
+    }
+
+    .fold-dates {
+      font-size: 11px;
+      color: var(--text-dim);
+      margin-top: 2px;
+    }
+
+    .fold-stats {
+      font-size: 11px;
+      color: var(--text-secondary);
+      margin-top: 4px;
+    }
+
+    /* Tables */
+    .table-wrap {
+      overflow-x: auto;
+      max-height: 310px;
+      margin-top: 10px;
+      border: 1px solid var(--line);
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      text-align: left;
+      font-size: 12px;
+    }
+
+    thead th {
+      position: sticky;
+      top: 0;
+      background: var(--bg-subtle);
+      color: var(--text-secondary);
+      font-weight: 500;
+      padding: 7px 10px;
+      border-bottom: 1px solid var(--line);
+      white-space: nowrap;
+    }
+
+    tbody td {
+      padding: 7px 10px;
+      border-bottom: 1px solid var(--line);
+      color: var(--text-primary);
+      vertical-align: middle;
+    }
+
+    tbody tr.clickable-row {
+      cursor: pointer;
+    }
+
+    tbody tr.clickable-row:hover {
+      background: var(--bg-hover);
+    }
+
+    tbody tr.selected-row {
+      background: #1a2230;
+    }
+
+    .align-right { text-align: right; }
+
+    .tag {
+      display: inline-block;
+      padding: 1px 6px;
+      border-radius: 2px;
+      font-size: 11px;
+      font-weight: 500;
+      background: var(--bg-subtle);
+      border: 1px solid var(--line-strong);
+      color: var(--text-secondary);
+    }
+
+    .tag-pass {
+      background: #142920;
+      border-color: #234737;
+      color: #6ee7b7;
+    }
+
+    .tag-fail {
+      background: #2b171b;
+      border-color: #4d262d;
+      color: #fda4af;
+    }
+
+    /* Right Sidebar Bot List */
+    .bot-list {
+      margin-top: 10px;
+      border: 1px solid var(--line);
+      divide-y: 1px solid var(--line);
+    }
+
+    .bot-row {
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--line);
+      border-left: 3px solid transparent;
+      background: var(--bg-panel);
+      cursor: pointer;
+    }
+
+    .bot-row:last-child {
+      border-bottom: none;
+    }
+
+    .bot-row:hover {
+      background: var(--bg-subtle);
+    }
+
+    .bot-row.selected {
+      background: var(--bg-subtle);
+      border-left-color: var(--accent);
+    }
+
+    .bot-row-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .bot-symbol {
+      font-weight: 600;
+      font-size: 13px;
+      color: var(--text-primary);
+    }
+
+    .bot-row-mid {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-top: 3px;
+      font-size: 12px;
+      color: var(--text-secondary);
+    }
+
+    .bot-row-stats {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-top: 6px;
+      font-size: 11px;
+      color: var(--text-secondary);
+    }
+
+    .bot-status-note {
+      margin-top: 4px;
+      font-size: 11px;
+      color: var(--text-dim);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    /* Open Position Rows */
+    .pos-stack {
+      margin-top: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .pos-box {
+      background: var(--bg-subtle);
+      border: 1px solid var(--line);
+      padding: 10px 12px;
+      border-radius: var(--radius);
+    }
+
+    .empty-msg {
+      padding: 12px 0 4px;
+      color: var(--text-secondary);
+      font-size: 12px;
+    }
+
+    /* Activity Log */
+    .log-list {
+      margin-top: 10px;
+      max-height: 280px;
+      overflow-y: auto;
+      border: 1px solid var(--line);
+    }
+
+    .log-item {
+      padding: 8px 10px;
+      border-bottom: 1px solid var(--line);
+      font-size: 12px;
+    }
+
+    .log-item:last-child {
+      border-bottom: none;
+    }
+
+    .log-meta {
+      display: flex;
+      justify-content: space-between;
+      font-size: 11px;
+      color: var(--text-dim);
+      margin-bottom: 2px;
+    }
+
+    /* Toast feedback */
+    #toast {
+      position: fixed;
+      right: 16px;
+      bottom: 16px;
+      background: var(--bg-subtle);
+      border: 1px solid var(--line-strong);
+      color: var(--text-primary);
+      padding: 9px 14px;
+      border-radius: var(--radius);
+      font-size: 12px;
+      font-weight: 500;
+      display: none;
+      z-index: 100;
+    }
+
+    .hidden { display: none !important; }
+
+    @media (max-width: 1180px) {
+      .metrics-strip { grid-template-columns: repeat(2, 1fr); }
+      .workspace { grid-template-columns: 1fr; }
+      .folds-grid { grid-template-columns: repeat(2, 1fr); }
+    }
+
+    @media (max-width: 640px) {
+      .metrics-strip { grid-template-columns: 1fr; }
+      .folds-grid { grid-template-columns: 1fr; }
+    }
   </style>
 </head>
-<body class="min-h-screen flex flex-col selection:bg-cyan-500/30">
+<body>
 
-  <!-- TOP HEADER -->
-  <header class="border-b border-slate-800/80 bg-slate-950/90 sticky top-0 z-30 backdrop-blur-md">
-    <div class="max-w-[1640px] mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-      <div class="flex items-center gap-3">
-        <div class="w-9 h-9 rounded-lg bg-gradient-to-br from-cyan-400 to-emerald-500 flex items-center justify-center font-bold text-slate-950 shadow-lg shadow-cyan-500/20 mono">
-          QL
-        </div>
-        <div>
-          <div class="flex flex-wrap items-center gap-2">
-            <h1 class="font-bold text-base tracking-tight text-white">QUANT INCUBATION LAB</h1>
-            <span class="text-[11px] font-semibold px-2 py-0.5 rounded bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 mono">100% DETERMINISTIC · ZERO LIVE LLM</span>
-            <span class="text-[11px] font-semibold px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 mono">CRYPTO + US AI STOCKS</span>
-            <button id="keep-awake-btn" onclick="toggleKeepAwake()" class="inline-flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 hover:bg-emerald-500/30 transition cursor-pointer">
-              <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
-              <span id="keep-awake-text">AFK Keep-Awake: ON</span>
-            </button>
-          </div>
-          <div class="flex flex-wrap items-center gap-2 text-xs text-slate-400 mt-0.5">
-            <span id="ws-dot" class="w-2 h-2 rounded-full bg-emerald-400 inline-block"></span>
-            <span id="feed-source" class="mono">Loading Data Vault...</span>
-            <span class="text-slate-600">|</span>
-            <span id="uptime-pill" class="mono text-cyan-300">Uptime: 00h 00m 00s</span>
-            <span class="text-slate-600">|</span>
-            <span id="last-update" class="mono">--:--:-- UTC</span>
-          </div>
-        </div>
+  <!-- TOP WORKSPACE BAR -->
+  <header class="topbar">
+    <div class="brand-group">
+      <h1 class="app-title">Paper Trading Desk</h1>
+      <div class="status-line">
+        <span id="ws-dot" class="dot"></span>
+        <span id="feed-source" class="num">Connecting to market data...</span>
+        <span class="sep">|</span>
+        <span id="uptime-pill" class="num">Uptime 00h 00m 00s</span>
+        <span class="sep">|</span>
+        <span id="last-update" class="num">00:00:00 UTC</span>
       </div>
+    </div>
 
-      <div class="flex flex-wrap items-center gap-2">
-        <select id="risk-select" onchange="changeRiskProfile(this.value)" class="rounded-lg bg-slate-900 px-3 py-2 text-xs font-semibold text-slate-100 border border-slate-700 focus:outline-none">
-          <option value="SAFE">Conservative (0.5% Risk/Trade)</option>
-          <option value="BALANCED" selected>Balanced (1.0% Risk/Trade)</option>
-          <option value="ACTIVE">Growth (1.5% Risk/Trade)</option>
-        </select>
+    <div class="controls-group">
+      <button id="keep-awake-btn" onclick="toggleKeepAwake()" class="btn" title="Prevents Windows from sleeping while bots watch the market">
+        Keep PC awake: On
+      </button>
 
-        <button id="autopilot-btn" onclick="toggleAutonomous()" class="rounded-lg px-3 py-2 text-xs font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 hover:bg-emerald-500/30 transition cursor-pointer">
-          Autopilot: ON
-        </button>
+      <select id="risk-select" onchange="changeRiskProfile(this.value)" class="ctrl-select" aria-label="Risk per trade">
+        <option value="SAFE">Low risk ($5 per trade)</option>
+        <option value="BALANCED" selected>Normal risk ($10 per trade)</option>
+        <option value="ACTIVE">Higher risk ($15 per trade)</option>
+      </select>
 
-        <button onclick="rerunTournament()" id="rerun-btn" class="rounded-lg px-3 py-2 text-xs font-semibold bg-slate-800 text-cyan-300 border border-slate-700 hover:bg-slate-700 transition cursor-pointer">
-          Re-Run 70/30 Lab
-        </button>
+      <button id="autopilot-btn" onclick="toggleAutonomous()" class="btn btn-active-state">
+        Auto-trade: On
+      </button>
 
-        <button onclick="resetPortfolio()" class="rounded-lg px-3 py-2 text-xs font-semibold bg-slate-900 text-rose-300 border border-rose-500/30 hover:bg-rose-500/15 transition cursor-pointer">
-          Reset $1,000
-        </button>
-      </div>
+      <button id="rerun-btn" onclick="rerunTournament()" class="btn">
+        Re-run 5-year test
+      </button>
+
+      <button onclick="resetPortfolio()" class="btn">
+        Reset $1,000 wallet
+      </button>
     </div>
   </header>
 
-  <!-- MAIN CONTENT -->
-  <main class="max-w-[1640px] w-full mx-auto px-4 py-4 space-y-4 flex-1">
-
-    <!-- KPI ROW -->
-    <section class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
-      <!-- 1. Paper Wallet -->
-      <div class="glass-card rounded-xl p-4">
-        <div class="flex items-center justify-between text-xs text-slate-400">
-          <span>PAPER INCUBATION EQUITY (CASH-BACKED)</span>
-          <span id="exposure-badge" class="mono text-[11px] px-2 py-0.5 rounded bg-slate-800 text-slate-300">0.0% Deployed</span>
-        </div>
-        <div class="mt-2 flex items-baseline gap-2">
-          <span id="kpi-equity" class="text-2xl font-bold text-white mono">$1,000.00</span>
-          <span id="kpi-total-pnl" class="text-xs font-semibold mono text-emerald-400">+$0.00 (0.00%)</span>
-        </div>
-        <div class="mt-2 flex items-center justify-between text-xs text-slate-400 mono">
-          <span>Free Cash: <strong id="kpi-cash" class="text-slate-200">$1,000.00</strong></span>
-          <span>24h: <strong id="kpi-daily" class="text-slate-200">$0.00</strong></span>
-        </div>
+  <!-- 4-COLUMN ACCOUNT METRICS STRIP -->
+  <section class="metrics-strip">
+    <div class="metric-cell">
+      <div class="metric-header">
+        <span>Paper account value</span>
+        <span id="exposure-badge" class="num">0.0% in trades</span>
       </div>
-
-      <!-- 2. Portfolio Safety Brakes -->
-      <div class="glass-card rounded-xl p-4">
-        <div class="flex items-center justify-between text-xs text-slate-400">
-          <span>KILL-SWITCH & RISK BOILERPLATE</span>
-          <span id="kill-badge" class="mono text-[11px] px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">HEALTHY</span>
-        </div>
-        <div class="mt-2 flex items-baseline justify-between">
-          <div>
-            <span class="text-xs text-slate-400">Peak Drawdown:</span>
-            <span id="kpi-dd" class="text-xl font-bold text-white mono ml-1">0.00%</span>
-          </div>
-          <span class="text-xs text-slate-400 mono">Hard Stop: <strong class="text-rose-400">-12.0%</strong></span>
-        </div>
-        <div class="mt-2 w-full bg-slate-800 h-2 rounded-full overflow-hidden">
-          <div id="dd-bar" class="bg-emerald-400 h-full transition-all duration-300" style="width: 2%"></div>
-        </div>
-        <div class="mt-1.5 text-[11px] text-slate-400">
-          Next-Bar-Open fills · Gap-Open stops · Zero Martingale
-        </div>
+      <div class="metric-main">
+        <span id="kpi-equity" class="metric-value num">$1,000.00</span>
+        <span id="kpi-total-pnl" class="num text-up">+$0.00 (0.00%)</span>
       </div>
-
-      <!-- 3. Combined 5-Bot OOS Edge -->
-      <div class="glass-card rounded-xl p-4">
-        <div class="flex items-center justify-between text-xs text-slate-400">
-          <span>UNSEEN 30% HOLDOUT (5-BOT ROSTER)</span>
-          <span id="grad-count-badge" class="mono text-[11px] px-2 py-0.5 rounded bg-cyan-500/15 text-cyan-300">9/36 Passed</span>
-        </div>
-        <div class="mt-2 flex items-baseline gap-2">
-          <span id="kpi-oos-ret" class="text-2xl font-bold text-emerald-400 mono">+20.54%</span>
-          <span class="text-xs text-slate-400">vs Buy & Hold</span>
-          <span id="kpi-bh-ret" class="text-xs font-semibold text-rose-400 mono">-18.41%</span>
-        </div>
-        <div class="mt-2 flex items-center justify-between text-xs text-slate-400 mono">
-          <span>Roster Max DD: <strong id="kpi-oos-dd" class="text-emerald-300">-7.25%</strong></span>
-          <span>B&H DD: <strong id="kpi-bh-dd" class="text-rose-400">-43.42%</strong></span>
-        </div>
-      </div>
-
-      <!-- 4. Live Execution Ledger -->
-      <div class="glass-card rounded-xl p-4">
-        <div class="flex items-center justify-between text-xs text-slate-400">
-          <span>INCUBATION PERFORMANCE</span>
-          <span id="open-slots-badge" class="mono text-[11px] px-2 py-0.5 rounded bg-slate-800 text-cyan-300">0 / 4 Open</span>
-        </div>
-        <div class="mt-2 flex items-baseline gap-3">
-          <span id="kpi-winrate" class="text-2xl font-bold text-white mono">0.0%</span>
-          <span class="text-xs text-slate-400">Win Rate · PF <strong id="kpi-pf" class="text-slate-200 mono">0.00</strong></span>
-        </div>
-        <div class="mt-2 flex items-center justify-between text-xs text-slate-400 mono">
-          <span>Closed Trades: <strong id="kpi-trades" class="text-slate-200">0</strong></span>
-          <span>Fees Paid: <strong id="kpi-fees" class="text-amber-300">$0.00</strong></span>
-        </div>
-      </div>
-    </section>
-
-    <!-- MAIN 12-COL GRID -->
-    <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
-
-      <!-- LEFT 8 COLS: CHARTS & RESEARCH LEADERBOARD -->
-      <div class="lg:col-span-8 space-y-4">
-
-        <!-- CANDLESTICK CHART CARD -->
-        <div class="glass-card rounded-xl p-4">
-          <div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-800">
-            <div>
-              <div class="flex items-center gap-2">
-                <span id="sel-asset-badge" class="text-[11px] font-bold px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 mono">CRYPTO</span>
-                <h2 id="sel-title" class="font-bold text-base text-white">ETHUSDT · 1d — Donchian Breakout Trend Rider</h2>
-                <span id="sel-price" class="font-bold text-base text-cyan-300 mono">$0.00</span>
-              </div>
-              <p id="sel-headline" class="text-xs text-slate-300 mt-1">Loading closed-candle rule check...</p>
-            </div>
-            <div class="flex items-center gap-2">
-              <button onclick="manualTestEntry()" class="rounded-lg px-3 py-1.5 text-xs font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 hover:bg-emerald-500/30 transition cursor-pointer">
-                + Test Paper Entry
-              </button>
-              <button onclick="closeSelectedPosition()" class="rounded-lg px-3 py-1.5 text-xs font-semibold bg-rose-500/20 text-rose-300 border border-rose-500/40 hover:bg-rose-500/30 transition cursor-pointer">
-                Close Bot Trade
-              </button>
-            </div>
-          </div>
-
-          <div class="flex flex-wrap items-center gap-4 text-[11px] text-slate-400 py-2 mono">
-            <span><span class="inline-block w-2.5 h-0.5 bg-cyan-400 align-middle mr-1"></span>Upper/Fast Trigger</span>
-            <span><span class="inline-block w-2.5 h-0.5 bg-amber-400 align-middle mr-1"></span>Exit/Dip Band</span>
-            <span><span class="inline-block w-2.5 h-0.5 bg-purple-400 align-middle mr-1"></span>150-Bar Macro Safety Filter</span>
-            <span id="sel-params-pill" class="ml-auto text-slate-300">Params: --</span>
-          </div>
-
-          <div id="price-chart" class="w-full h-[360px] rounded-lg overflow-hidden"></div>
-          <p id="sel-plain" class="text-xs text-slate-400 mt-2 bg-slate-900/70 border border-slate-800 rounded-lg px-3 py-2"></p>
-        </div>
-
-        <!-- OUT-OF-SAMPLE VS BUY & HOLD CHART + WALK-FORWARD FOLDS -->
-        <div class="glass-card rounded-xl p-4">
-          <div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-800">
-            <div>
-              <h3 class="font-bold text-sm text-white">Out-of-Sample Equity Curve vs. Buy & Hold ($1,000 Start)</h3>
-              <p id="oos-subtitle" class="text-xs text-slate-400">Untouched 30% Holdout after real fees, slippage, and overnight gap stops</p>
-            </div>
-            <div class="flex items-center gap-1.5">
-              <button id="oos-mode-combined" onclick="setOosChartMode('combined')" class="px-2.5 py-1 rounded text-xs font-semibold bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 cursor-pointer">
-                5-Bot Combined Portfolio
-              </button>
-              <button id="oos-mode-single" onclick="setOosChartMode('single')" class="px-2.5 py-1 rounded text-xs font-semibold bg-slate-900 text-slate-400 border border-slate-700 cursor-pointer">
-                Selected Strategy
-              </button>
-            </div>
-          </div>
-
-          <div class="flex items-center gap-4 text-[11px] text-slate-400 py-2 mono">
-            <span><span class="inline-block w-3 h-0.5 bg-emerald-400 align-middle mr-1"></span>Strategy Net Equity</span>
-            <span><span class="inline-block w-3 h-0.5 bg-rose-400 align-middle mr-1"></span>Buy & Hold Benchmark</span>
-          </div>
-
-          <div id="oos-chart" class="w-full h-[210px] rounded-lg overflow-hidden"></div>
-
-          <!-- 4-Fold Walk-Forward Grid for Selected Bot -->
-          <div class="mt-3 pt-3 border-t border-slate-800">
-            <div class="flex items-center justify-between mb-2">
-              <span class="text-xs font-semibold text-slate-300">Selected Bot — 4-Fold Anchored Walk-Forward Windows</span>
-              <span id="wf-summary-pill" class="text-xs mono text-cyan-300">Walk-Forward: --</span>
-            </div>
-            <div id="wf-folds-grid" class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-2"></div>
-          </div>
-        </div>
-
-        <!-- 36-CANDIDATE RESEARCH TOURNAMENT LEADERBOARD -->
-        <div class="glass-card rounded-xl p-4">
-          <div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-800">
-            <div>
-              <h3 class="font-bold text-sm text-white">Multi-Year Strategy Audition Table (70% Train -> 30% Untouched Holdout)</h3>
-              <p class="text-xs text-slate-400">Click any row to inspect its chart & walk-forward folds. Strategies failing OOS or Buy & Hold risk-adjusted checks are auto-rejected.</p>
-            </div>
-            <div class="flex items-center gap-1.5">
-              <button id="flt-grad" onclick="setTableFilter('grad')" class="px-2.5 py-1 rounded text-xs font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 cursor-pointer">Graduated</button>
-              <button id="flt-all" onclick="setTableFilter('all')" class="px-2.5 py-1 rounded text-xs font-semibold bg-slate-900 text-slate-400 border border-slate-700 cursor-pointer">All (36)</button>
-              <button id="flt-rej" onclick="setTableFilter('rej')" class="px-2.5 py-1 rounded text-xs font-semibold bg-slate-900 text-slate-400 border border-slate-700 cursor-pointer">Rejected</button>
-            </div>
-          </div>
-
-          <div class="overflow-x-auto max-h-[340px] mt-2">
-            <table class="w-full text-left text-xs">
-              <thead class="text-[11px] uppercase text-slate-400 border-b border-slate-800 sticky top-0 bg-slate-950">
-                <tr>
-                  <th class="py-2 px-2">Status</th>
-                  <th class="py-2 px-2">Asset / TF</th>
-                  <th class="py-2 px-2">Strategy</th>
-                  <th class="py-2 px-2 text-right">OOS Net</th>
-                  <th class="py-2 px-2 text-right">Buy&Hold</th>
-                  <th class="py-2 px-2 text-right">OOS DD</th>
-                  <th class="py-2 px-2 text-right">PF</th>
-                  <th class="py-2 px-2 text-center">WF</th>
-                  <th class="py-2 px-2">Audit Verdict</th>
-                </tr>
-              </thead>
-              <tbody id="leaderboard-body" class="divide-y divide-slate-800/70 mono"></tbody>
-            </table>
-          </div>
-        </div>
-
-      </div>
-
-      <!-- RIGHT 4 COLS: ACTIVE ROSTER, OPEN POSITIONS, EVENT & TRADE LOG -->
-      <div class="lg:col-span-4 space-y-4">
-
-        <!-- ACTIVE UNCORRELATED INCUBATION ROSTER -->
-        <div class="glass-card rounded-xl p-4">
-          <div class="flex items-center justify-between pb-2 border-b border-slate-800">
-            <div>
-              <h3 class="font-bold text-sm text-white">Active Incubation Roster (Top 5)</h3>
-              <p class="text-[11px] text-slate-400">Uncorrelated Crypto + Stock bots w/ auto edge-decay quarantine</p>
-            </div>
-          </div>
-          <div id="roster-list" class="mt-3 space-y-2.5"></div>
-        </div>
-
-        <!-- OPEN PAPER POSITIONS -->
-        <div class="glass-card rounded-xl p-4">
-          <div class="flex items-center justify-between pb-2 border-b border-slate-800">
-            <h3 class="font-bold text-sm text-white">Open Paper Positions</h3>
-            <span id="open-pos-pill" class="text-xs mono text-slate-400">0 active</span>
-          </div>
-          <div id="positions-list" class="mt-3 space-y-2 text-xs text-slate-400">
-            No open paper positions right now — bots are waiting for closed-candle signals.
-          </div>
-        </div>
-
-        <!-- DETERMINISTIC EVENT LOG & CLOSED TRADES -->
-        <div class="glass-card rounded-xl p-4">
-          <div class="flex items-center gap-2 pb-2 border-b border-slate-800">
-            <button id="tab-events" onclick="setLogTab('events')" class="px-2.5 py-1 rounded text-xs font-semibold bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 cursor-pointer">
-              Rule Event Log
-            </button>
-            <button id="tab-trades" onclick="setLogTab('trades')" class="px-2.5 py-1 rounded text-xs font-semibold bg-slate-900 text-slate-400 border border-slate-700 cursor-pointer">
-              Closed Paper Trades
-            </button>
-          </div>
-          <div id="events-panel" class="mt-3 space-y-2 max-h-[340px] overflow-y-auto text-xs"></div>
-          <div id="trades-panel" class="mt-3 hidden max-h-[340px] overflow-y-auto">
-            <table class="w-full text-left text-[11px] mono">
-              <thead class="text-slate-400 border-b border-slate-800">
-                <tr>
-                  <th class="py-1.5">Bot</th>
-                  <th class="py-1.5 text-right">Entry/Exit</th>
-                  <th class="py-1.5 text-right">Net PnL</th>
-                  <th class="py-1.5">Reason</th>
-                </tr>
-              </thead>
-              <tbody id="trades-body" class="divide-y divide-slate-800/70"></tbody>
-            </table>
-          </div>
-        </div>
-
+      <div class="metric-sub num">
+        <span>Free cash: <strong id="kpi-cash">$1,000.00</strong></span>
+        <span>Today: <strong id="kpi-daily">+$0.00</strong></span>
       </div>
     </div>
+
+    <div class="metric-cell">
+      <div class="metric-header">
+        <span>Account safety brake</span>
+        <span id="kill-badge" class="tag tag-pass">Active</span>
+      </div>
+      <div class="metric-main">
+        <span id="kpi-dd" class="metric-value num">0.00%</span>
+        <span class="text-sec num">drop from peak (stops at -12.0%)</span>
+      </div>
+      <div class="meter-track">
+        <div id="dd-bar" class="meter-fill" style="width: 2%"></div>
+      </div>
+    </div>
+
+    <div class="metric-cell">
+      <div class="metric-header">
+        <span>Past 1.5-year unseen test (5 bots)</span>
+        <span id="grad-count-badge" class="num">9 of 36 passed</span>
+      </div>
+      <div class="metric-main">
+        <span id="kpi-oos-ret" class="metric-value num text-up">+20.54%</span>
+        <span class="text-sec">vs holding:</span>
+        <span id="kpi-bh-ret" class="num text-down">-18.41%</span>
+      </div>
+      <div class="metric-sub num">
+        <span>Worst bot drop: <strong id="kpi-oos-dd">-7.25%</strong></span>
+        <span>Holding drop: <strong id="kpi-bh-dd" class="text-down">-43.42%</strong></span>
+      </div>
+    </div>
+
+    <div class="metric-cell">
+      <div class="metric-header">
+        <span>Live paper trades</span>
+        <span id="open-slots-badge" class="num">0 of 4 slots used</span>
+      </div>
+      <div class="metric-main">
+        <span id="kpi-winrate" class="metric-value num">0.0%</span>
+        <span class="text-sec">win rate, profit ratio <strong id="kpi-pf" class="num">0.00</strong></span>
+      </div>
+      <div class="metric-sub num">
+        <span>Closed trades: <strong id="kpi-trades">0</strong></span>
+        <span>Fees paid: <strong id="kpi-fees">$0.00</strong></span>
+      </div>
+    </div>
+  </section>
+
+  <!-- MAIN WORKSPACE -->
+  <main class="workspace">
+
+    <!-- LEFT COLUMN: PRICE CHART + BACKTEST / AUDIT TABS -->
+    <div class="col-main">
+
+      <!-- Selected Bot Live Chart -->
+      <div class="pane">
+        <div class="pane-head">
+          <div>
+            <div style="display:flex; align-items:baseline; gap:10px; flex-wrap:wrap;">
+              <h2 id="sel-title" class="pane-title">ETHUSDT (1d) Breakout Trend Rider</h2>
+              <span id="sel-price" class="num" style="font-size:15px; font-weight:600;">$0.00</span>
+              <span id="sel-asset-badge" class="tag">Crypto</span>
+            </div>
+            <p id="sel-headline" class="pane-subtitle">Checking latest finished candle...</p>
+          </div>
+          <div style="display:flex; gap:8px;">
+            <button onclick="manualTestEntry()" class="btn btn-primary">Place test buy</button>
+            <button onclick="closeSelectedPosition()" class="btn">Close trade</button>
+          </div>
+        </div>
+
+        <div class="chart-meta">
+          <span class="legend-item"><span class="legend-swatch" style="background:#3b82f6"></span>Buy trigger / fast line</span>
+          <span class="legend-item"><span class="legend-swatch" style="background:#d99b26"></span>Exit / dip band</span>
+          <span class="legend-item"><span class="legend-swatch" style="background:#8b95a5"></span>150-bar safety average</span>
+          <span id="sel-params-pill" class="num" style="margin-left:auto;">Settings: default</span>
+        </div>
+
+        <div id="price-chart" class="chart-box"></div>
+        <div id="sel-plain" class="plain-note"></div>
+      </div>
+
+      <!-- Lower Research & Holdout Verification Pane -->
+      <div class="pane pane-fill">
+        <div class="pane-head">
+          <div class="seg-group">
+            <button id="view-tab-curve" onclick="setResearchTab('curve')" class="seg-btn active">Past test vs holding</button>
+            <button id="view-tab-table" onclick="setResearchTab('table')" class="seg-btn">All 36 tested bots</button>
+          </div>
+
+          <div id="curve-controls" class="seg-group">
+            <button id="oos-mode-combined" onclick="setOosChartMode('combined')" class="seg-btn active">5 active bots combined</button>
+            <button id="oos-mode-single" onclick="setOosChartMode('single')" class="seg-btn">Selected bot only</button>
+          </div>
+
+          <div id="table-controls" class="seg-group hidden">
+            <button id="flt-grad" onclick="setTableFilter('grad')" class="seg-btn active">Passed (9)</button>
+            <button id="flt-all" onclick="setTableFilter('all')" class="seg-btn">All (36)</button>
+            <button id="flt-rej" onclick="setTableFilter('rej')" class="seg-btn">Rejected (27)</button>
+          </div>
+        </div>
+
+        <!-- Tab 1: Holdout Equity Curve + 4 Time Periods -->
+        <div id="research-curve-panel">
+          <div class="chart-meta">
+            <span id="oos-subtitle">Unseen 30% test period with real trading fees and overnight price gaps included</span>
+            <span style="margin-left:auto; display:flex; gap:14px;">
+              <span class="legend-item"><span class="legend-swatch" style="background:#26a66b"></span>Bot balance</span>
+              <span class="legend-item"><span class="legend-swatch" style="background:#e04f5f"></span>Buy and hold</span>
+            </span>
+          </div>
+
+          <div id="oos-chart" class="chart-box-sm"></div>
+
+          <div style="margin-top:12px; display:flex; justify-content:space-between; align-items:center;">
+            <span style="font-size:12px; font-weight:500; color:var(--text-secondary);">Selected bot across 4 separate market periods</span>
+            <span id="wf-summary-pill" class="num text-sec" style="font-size:12px;"></span>
+          </div>
+          <div id="wf-folds-grid" class="folds-grid"></div>
+        </div>
+
+        <!-- Tab 2: Full 36-Bot Audition Table -->
+        <div id="research-table-panel" class="hidden">
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Result</th>
+                  <th>Market</th>
+                  <th>Rule set</th>
+                  <th class="align-right">Bot return</th>
+                  <th class="align-right">Buy &amp; hold</th>
+                  <th class="align-right">Max drop</th>
+                  <th class="align-right">Profit ratio</th>
+                  <th>Periods won</th>
+                  <th>Why it passed or failed</th>
+                </tr>
+              </thead>
+              <tbody id="leaderboard-body" class="num"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+    </div>
+
+    <!-- RIGHT SIDEBAR: 5 ACTIVE BOTS + OPEN POSITIONS + LOGS -->
+    <aside class="col-side">
+
+      <div class="pane">
+        <div class="pane-head">
+          <div>
+            <h3 class="pane-title">Active bots (5)</h3>
+            <p class="pane-subtitle">Click a bot to view its chart. Auto-stops if losses pass its limit.</p>
+          </div>
+        </div>
+        <div id="roster-list" class="bot-list"></div>
+      </div>
+
+      <div class="pane">
+        <div class="pane-head">
+          <h3 class="pane-title">Open positions</h3>
+          <span id="open-pos-pill" class="num text-sec">0 open</span>
+        </div>
+        <div id="positions-list" class="pos-stack">
+          <p class="empty-msg">No open trades right now. Bots only enter when a finished candle triggers all rules.</p>
+        </div>
+      </div>
+
+      <div class="pane pane-fill">
+        <div class="pane-head">
+          <div class="seg-group">
+            <button id="tab-events" onclick="setLogTab('events')" class="seg-btn active">Activity</button>
+            <button id="tab-trades" onclick="setLogTab('trades')" class="seg-btn">Closed trades</button>
+          </div>
+        </div>
+
+        <div id="events-panel" class="log-list"></div>
+
+        <div id="trades-panel" class="table-wrap hidden">
+          <table>
+            <thead>
+              <tr>
+                <th>Market</th>
+                <th class="align-right">Buy / Sell</th>
+                <th class="align-right">Net profit</th>
+                <th>Exit reason</th>
+              </tr>
+            </thead>
+            <tbody id="trades-body" class="num"></tbody>
+          </table>
+        </div>
+      </div>
+
+    </aside>
   </main>
 
+  <div id="toast"></div>
+
   <script>
-    const notyf = new Notyf({ duration: 3200, position: { x: 'right', y: 'bottom' } });
     let appState = null;
     let priceChart = null, candleSeries = null, fastLine = null, slowLine = null, regimeLine = null;
     let entryPriceLine = null, stopPriceLine = null;
@@ -326,38 +891,71 @@
     let oosChartMode = 'combined';
     let tableFilter = 'grad';
     let currentBotRendered = null;
+    let toastTimer = null;
+
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.style.display = 'block';
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => { el.style.display = 'none'; }, 2800);
+    }
+
+    function cleanText(s) {
+      return String(s || '').replace(/—/g, '-').replace(/·/g, ' ');
+    }
 
     function initCharts() {
       const pEl = document.getElementById('price-chart');
       priceChart = LightweightCharts.createChart(pEl, {
-        layout: { background: { color: '#090f1d' }, textColor: '#94a3b8' },
-        grid: { vertLines: { color: '#1e293b55' }, horzLines: { color: '#1e293b55' } },
-        rightPriceScale: { borderColor: '#1e293b' },
-        timeScale: { borderColor: '#1e293b', timeVisible: true },
+        layout: {
+          background: { color: '#0f1217' },
+          textColor: '#a2aab8',
+          fontFamily: "'IBM Plex Mono', monospace",
+          fontSize: 11,
+        },
+        grid: {
+          vertLines: { color: '#1b2029' },
+          horzLines: { color: '#1b2029' },
+        },
+        rightPriceScale: { borderColor: '#262c36' },
+        timeScale: { borderColor: '#262c36', timeVisible: true },
         crosshair: { mode: LightweightCharts.CrosshairMode.Normal },
       });
+
       candleSeries = priceChart.addCandlestickSeries({
-        upColor: '#10b981', downColor: '#f43f5e',
-        borderUpColor: '#10b981', borderDownColor: '#f43f5e',
-        wickUpColor: '#10b981', wickDownColor: '#f43f5e',
+        upColor: '#26a66b',
+        downColor: '#e04f5f',
+        borderUpColor: '#26a66b',
+        borderDownColor: '#e04f5f',
+        wickUpColor: '#26a66b',
+        wickDownColor: '#e04f5f',
       });
-      fastLine = priceChart.addLineSeries({ color: '#22d3ee', lineWidth: 1, priceLineVisible: false });
-      slowLine = priceChart.addLineSeries({ color: '#fbbf24', lineWidth: 1, lineStyle: 2, priceLineVisible: false });
-      regimeLine = priceChart.addLineSeries({ color: '#a855f7', lineWidth: 2, priceLineVisible: false });
+      fastLine = priceChart.addLineSeries({ color: '#3b82f6', lineWidth: 1, priceLineVisible: false });
+      slowLine = priceChart.addLineSeries({ color: '#d99b26', lineWidth: 1, lineStyle: 2, priceLineVisible: false });
+      regimeLine = priceChart.addLineSeries({ color: '#8b95a5', lineWidth: 2, priceLineVisible: false });
 
       const oEl = document.getElementById('oos-chart');
       oosChart = LightweightCharts.createChart(oEl, {
-        layout: { background: { color: '#090f1d' }, textColor: '#94a3b8' },
-        grid: { vertLines: { color: '#1e293b44' }, horzLines: { color: '#1e293b44' } },
-        rightPriceScale: { borderColor: '#1e293b' },
-        timeScale: { borderColor: '#1e293b', timeVisible: false },
+        layout: {
+          background: { color: '#0f1217' },
+          textColor: '#a2aab8',
+          fontFamily: "'IBM Plex Mono', monospace",
+          fontSize: 11,
+        },
+        grid: {
+          vertLines: { color: '#1b2029' },
+          horzLines: { color: '#1b2029' },
+        },
+        rightPriceScale: { borderColor: '#262c36' },
+        timeScale: { borderColor: '#262c36', timeVisible: false },
       });
-      oosStratSeries = oosChart.addLineSeries({ color: '#10b981', lineWidth: 2, priceLineVisible: false });
-      oosBhSeries = oosChart.addLineSeries({ color: '#f43f5e', lineWidth: 2, lineStyle: 2, priceLineVisible: false });
+      oosStratSeries = oosChart.addLineSeries({ color: '#26a66b', lineWidth: 2, priceLineVisible: false });
+      oosBhSeries = oosChart.addLineSeries({ color: '#e04f5f', lineWidth: 2, lineStyle: 2, priceLineVisible: false });
 
       window.addEventListener('resize', () => {
-        priceChart.applyOptions({ width: pEl.clientWidth });
-        oosChart.applyOptions({ width: oEl.clientWidth });
+        if (pEl.clientWidth > 0) priceChart.applyOptions({ width: pEl.clientWidth });
+        if (oEl.clientWidth > 0) oosChart.applyOptions({ width: oEl.clientWidth });
       });
     }
 
@@ -369,6 +967,11 @@
     function fmtSignedMoney(v) {
       const n = Number(v || 0);
       return (n >= 0 ? '+' : '-') + '$' + Math.abs(n).toFixed(2);
+    }
+
+    function formatParams(params) {
+      if (!params) return 'Default';
+      return Object.entries(params).map(([k, v]) => `${k.replace(/_/g, ' ')}: ${v}`).join(', ');
     }
 
     function renderCandles(candles, markers, openPos) {
@@ -383,10 +986,10 @@
       if (stopPriceLine) { candleSeries.removePriceLine(stopPriceLine); stopPriceLine = null; }
       if (openPos) {
         entryPriceLine = candleSeries.createPriceLine({
-          price: openPos.entry_price, color: '#22d3ee', lineWidth: 2, title: 'ENTRY',
+          price: openPos.entry_price, color: '#3b82f6', lineWidth: 2, title: 'Buy price',
         });
         stopPriceLine = candleSeries.createPriceLine({
-          price: openPos.stop_loss, color: '#f43f5e', lineWidth: 2, lineStyle: 2, title: 'ATR STOP',
+          price: openPos.stop_loss, color: '#e04f5f', lineWidth: 2, lineStyle: 2, title: 'Stop loss',
         });
       }
     }
@@ -396,23 +999,20 @@
       const tSum = appState.tournament_summary || {};
       let stratCurve = [], bhCurve = [];
       if (oosChartMode === 'combined' && tSum.combined_roster_oos) {
-        stratCurve = tSum.combined_roster_oos.equity_curve || [];
-        bhCurve = tSum.combined_roster_oos.bh_equity_curve || [];
+        const c = tSum.combined_roster_oos;
+        stratCurve = c.equity_curve || [];
+        bhCurve = c.bh_equity_curve || [];
         document.getElementById('oos-subtitle').textContent =
-          `Combined 5-Bot Roster OOS: +${tSum.combined_roster_oos.net_return_pct}% (${tSum.combined_roster_oos.max_drawdown_pct}% DD) vs Equal-Weight Buy & Hold ${tSum.combined_roster_oos.bh_basket_return_pct}% (${tSum.combined_roster_oos.bh_basket_max_dd_pct}% DD)`;
+          `5 active bots on $1,000: +${c.net_return_pct}% (max drop ${c.max_drawdown_pct}%) vs buying & holding ${c.bh_basket_return_pct}% (max drop ${c.bh_basket_max_dd_pct}%)`;
       } else if (appState.selected_bot && appState.selected_bot.out_of_sample) {
         const oos = appState.selected_bot.out_of_sample;
         stratCurve = oos.equity_curve || [];
         bhCurve = oos.bh_equity_curve || [];
         document.getElementById('oos-subtitle').textContent =
-          `${appState.selected_bot.bot_id} 30% Holdout: ${oos.net_return_pct >= 0 ? '+' : ''}${oos.net_return_pct}% (${oos.max_drawdown_pct}% DD) vs Buy & Hold ${oos.bh_return_pct >= 0 ? '+' : ''}${oos.bh_return_pct}% (${oos.bh_max_dd_pct}% DD)`;
+          `${appState.selected_bot.symbol} (${appState.selected_bot.timeframe}): ${oos.net_return_pct >= 0 ? '+' : ''}${oos.net_return_pct}% (max drop ${oos.max_drawdown_pct}%) vs buying & holding ${oos.bh_return_pct >= 0 ? '+' : ''}${oos.bh_return_pct}%`;
       }
-      if (stratCurve.length) {
-        oosStratSeries.setData(stratCurve.map(p => ({ time: p.time, value: p.equity })));
-      }
-      if (bhCurve.length) {
-        oosBhSeries.setData(bhCurve.map(p => ({ time: p.time, value: p.equity })));
-      }
+      if (stratCurve.length) oosStratSeries.setData(stratCurve.map(p => ({ time: p.time, value: p.equity })));
+      if (bhCurve.length) oosBhSeries.setData(bhCurve.map(p => ({ time: p.time, value: p.equity })));
       oosChart.timeScale().fitContent();
     }
 
@@ -422,78 +1022,77 @@
       const tSum = state.tournament_summary || {};
       const comb = tSum.combined_roster_oos || {};
 
-      document.getElementById('feed-source').textContent = state.feed_source || 'Connected';
-      document.getElementById('uptime-pill').textContent = `Uptime: ${state.uptime_formatted || '00h 00m 00s'}`;
-      document.getElementById('last-update').textContent = state.timestamp || '--:--:-- UTC';
-      document.getElementById('ws-dot').className = `w-2 h-2 rounded-full inline-block ${state.ws_connected ? 'bg-emerald-400' : 'bg-amber-400'}`;
+      document.getElementById('feed-source').textContent = cleanText(state.feed_source || 'Connected');
+      document.getElementById('uptime-pill').textContent = `Uptime ${state.uptime_formatted || '00h 00m 00s'}`;
+      document.getElementById('last-update').textContent = state.timestamp || '00:00:00 UTC';
+      document.getElementById('ws-dot').className = state.ws_connected ? 'dot' : 'dot offline';
 
-      document.getElementById('keep-awake-text').textContent = `AFK Keep-Awake: ${state.keep_awake_active ? 'ON' : 'OFF'}`;
+      document.getElementById('keep-awake-btn').textContent = `Keep PC awake: ${state.keep_awake_active ? 'On' : 'Off'}`;
       const autoBtn = document.getElementById('autopilot-btn');
-      autoBtn.textContent = `Autopilot: ${state.autonomous_enabled ? 'ON' : 'PAUSED'}`;
-      autoBtn.className = state.autonomous_enabled
-        ? 'rounded-lg px-3 py-2 text-xs font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 cursor-pointer'
-        : 'rounded-lg px-3 py-2 text-xs font-semibold bg-amber-500/20 text-amber-300 border border-amber-500/40 cursor-pointer';
+      autoBtn.textContent = `Auto-trade: ${state.autonomous_enabled ? 'On' : 'Paused'}`;
+      autoBtn.className = state.autonomous_enabled ? 'btn btn-active-state' : 'btn btn-paused-state';
 
       if (p.risk_profile) document.getElementById('risk-select').value = p.risk_profile;
 
       document.getElementById('kpi-equity').textContent = fmtMoney(p.total_equity);
       const pnlEl = document.getElementById('kpi-total-pnl');
       pnlEl.textContent = `${fmtSignedMoney(p.total_pnl_usd)} (${p.total_pnl_pct >= 0 ? '+' : ''}${p.total_pnl_pct}%)`;
-      pnlEl.className = `text-xs font-semibold mono ${p.total_pnl_usd >= 0 ? 'text-emerald-400' : 'text-rose-400'}`;
+      pnlEl.className = `num ${p.total_pnl_usd >= 0 ? 'text-up' : 'text-down'}`;
       document.getElementById('kpi-cash').textContent = fmtMoney(p.cash_balance);
       document.getElementById('kpi-daily').textContent = fmtSignedMoney(p.daily_pnl_usd);
-      document.getElementById('exposure-badge').textContent = `${p.exposure_pct || 0}% Deployed`;
+      document.getElementById('exposure-badge').textContent = `${p.exposure_pct || 0}% in trades`;
 
       const ddAbs = Math.abs(Number(p.drawdown_from_peak_pct || 0));
       document.getElementById('kpi-dd').textContent = `${p.drawdown_from_peak_pct || 0}%`;
       const ddPctOfLimit = Math.min(100, Math.max(2, (ddAbs / 12.0) * 100));
-      document.getElementById('dd-bar').style.width = `${ddPctOfLimit}%`;
-      document.getElementById('dd-bar').className = ddAbs >= 8 ? 'bg-rose-500 h-full' : (ddAbs >= 4 ? 'bg-amber-400 h-full' : 'bg-emerald-400 h-full');
+      const ddBar = document.getElementById('dd-bar');
+      ddBar.style.width = `${ddPctOfLimit}%`;
+      ddBar.style.background = ddAbs >= 8 ? 'var(--down)' : (ddAbs >= 4 ? 'var(--warn)' : 'var(--up)');
+
       const killBadge = document.getElementById('kill-badge');
       if (p.global_kill_switch_tripped) {
-        killBadge.textContent = 'KILL-SWITCH TRIPPED';
-        killBadge.className = 'mono text-[11px] px-2 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/40';
+        killBadge.textContent = 'Stopped (-12% hit)';
+        killBadge.className = 'tag tag-fail';
       } else {
-        killBadge.textContent = 'HEALTHY';
-        killBadge.className = 'mono text-[11px] px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30';
+        killBadge.textContent = 'Protected';
+        killBadge.className = 'tag tag-pass';
       }
 
-      document.getElementById('grad-count-badge').textContent = `${tSum.total_graduated || 0}/${tSum.total_tested || 0} Graduated`;
+      document.getElementById('grad-count-badge').textContent = `${tSum.total_graduated || 0} of ${tSum.total_tested || 0} passed`;
       document.getElementById('kpi-oos-ret').textContent = `${comb.net_return_pct >= 0 ? '+' : ''}${comb.net_return_pct || 0}%`;
       document.getElementById('kpi-bh-ret').textContent = `${comb.bh_basket_return_pct >= 0 ? '+' : ''}${comb.bh_basket_return_pct || 0}%`;
       document.getElementById('kpi-oos-dd').textContent = `${comb.max_drawdown_pct || 0}%`;
       document.getElementById('kpi-bh-dd').textContent = `${comb.bh_basket_max_dd_pct || 0}%`;
 
-      document.getElementById('open-slots-badge').textContent = `${p.open_positions_count || 0} / ${p.max_open_positions || 4} Open`;
+      document.getElementById('open-slots-badge').textContent = `${p.open_positions_count || 0} of ${p.max_open_positions || 4} slots used`;
       document.getElementById('kpi-winrate').textContent = `${p.win_rate || 0}%`;
       document.getElementById('kpi-pf').textContent = Number(p.profit_factor || 0).toFixed(2);
       document.getElementById('kpi-trades').textContent = p.total_trades || 0;
       document.getElementById('kpi-fees').textContent = fmtMoney(p.total_fees_paid);
 
-      // Selected Bot Header & Chart
+      // Selected Bot Details
       const sel = state.selected_bot;
       const selLive = state.selected_bot_live || {};
       if (sel) {
-        document.getElementById('sel-asset-badge').textContent = sel.asset_class;
-        document.getElementById('sel-title').textContent = `${sel.symbol} · ${sel.timeframe} — ${sel.strategy_name}`;
+        document.getElementById('sel-asset-badge').textContent = sel.asset_class === 'STOCK' ? 'US Stock' : 'Crypto';
+        document.getElementById('sel-title').textContent = `${sel.symbol} (${sel.timeframe}) ${sel.strategy_name}`;
         const livePx = selLive.live_price || (state.latest_candle ? state.latest_candle.close : 0);
         document.getElementById('sel-price').textContent = fmtMoney(livePx);
-        document.getElementById('sel-headline').textContent = selLive.headline || sel.verdict_plain;
-        document.getElementById('sel-plain').textContent = selLive.plain_english || sel.strategy_summary;
-        document.getElementById('sel-params-pill').textContent = `Frozen Params: ${JSON.stringify(sel.frozen_params)}`;
+        document.getElementById('sel-headline').textContent = cleanText(selLive.headline || sel.verdict_plain);
+        document.getElementById('sel-plain').textContent = cleanText(selLive.plain_english || sel.strategy_summary);
+        document.getElementById('sel-params-pill').textContent = formatParams(sel.frozen_params);
         document.getElementById('wf-summary-pill').textContent =
-          `Walk-Forward: ${sel.walk_forward_pass_str} Folds Green · Param Stability: ${sel.neighbor_stability_pct}%`;
+          `Profitable in ${sel.walk_forward_pass_str} periods, ${sel.neighbor_stability_pct}% nearby settings worked`;
 
-        // Render Walk-Forward Folds
         const wfGrid = document.getElementById('wf-folds-grid');
         wfGrid.innerHTML = (sel.walk_forward_folds || []).map(f => `
-          <div class="rounded-lg bg-slate-900/90 border border-slate-800 p-2.5">
-            <div class="flex items-center justify-between text-[11px] text-slate-400 mono">
-              <span>Fold ${f.fold}</span>
-              <span class="${f.net_return_pct >= 0 ? 'text-emerald-400' : 'text-rose-400'} font-bold">${f.net_return_pct >= 0 ? '+' : ''}${f.net_return_pct}%</span>
+          <div class="fold-box">
+            <div class="fold-top num">
+              <span>Period ${f.fold}</span>
+              <span class="${f.net_return_pct >= 0 ? 'text-up' : 'text-down'}">${f.net_return_pct >= 0 ? '+' : ''}${f.net_return_pct}%</span>
             </div>
-            <div class="text-[10px] text-slate-500 mono mt-0.5">${f.start_date} -> ${f.end_date}</div>
-            <div class="text-[11px] text-slate-300 mono mt-1">DD ${f.max_drawdown_pct}% · PF ${f.profit_factor} · B&H ${f.bh_return_pct >= 0 ? '+' : ''}${f.bh_return_pct}%</div>
+            <div class="fold-dates num">${f.start_date} to ${f.end_date}</div>
+            <div class="fold-stats num">Max drop ${f.max_drawdown_pct}%, Hold ${f.bh_return_pct >= 0 ? '+' : ''}${f.bh_return_pct}%</div>
           </div>
         `).join('');
 
@@ -516,91 +1115,89 @@
         }
       }
 
-      // Render Roster Cards
+      // Active Bots List
       const rosterEl = document.getElementById('roster-list');
       rosterEl.innerHTML = (state.roster || []).map(b => {
         const st = b.incubation_stats || {};
         const isSel = state.selected_bot_id === b.bot_id;
         const oos = b.out_of_sample || {};
-        const badgeCls = st.quarantined
-          ? 'bg-rose-500/20 text-rose-300 border-rose-500/40'
-          : (st.enabled !== false ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' : 'bg-slate-800 text-slate-400 border-slate-700');
-        const badgeTxt = st.quarantined ? 'QUARANTINED' : (st.enabled !== false ? 'LIVE PAPER' : 'PAUSED');
+        const tagCls = st.quarantined ? 'tag tag-fail' : (st.enabled !== false ? 'tag tag-pass' : 'tag');
+        const tagTxt = st.quarantined ? 'Killed' : (st.enabled !== false ? 'On' : 'Paused');
+        const famLabel = b.strategy_family === 'MEAN_REVERSION' ? 'Dip buyer' : 'Breakout';
         return `
-          <div onclick="selectBot('${b.bot_id}')" class="rounded-xl p-3 border transition cursor-pointer ${isSel ? 'bg-slate-800/90 border-cyan-500/60' : 'bg-slate-900/70 border-slate-800 hover:border-slate-700'}">
-            <div class="flex items-center justify-between gap-2">
-              <div class="flex items-center gap-1.5">
-                <span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-800 text-cyan-300 mono">${b.asset_class}</span>
-                <span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-800 text-purple-300 mono">${b.strategy_family}</span>
-                <span class="font-bold text-xs text-white mono">${b.symbol} · ${b.timeframe}</span>
+          <div onclick="selectBot('${b.bot_id}')" class="bot-row ${isSel ? 'selected' : ''}">
+            <div class="bot-row-top">
+              <div>
+                <span class="bot-symbol num">${b.symbol}</span>
+                <span class="text-sec num" style="margin-left:4px;">${b.timeframe}</span>
+                <span class="tag" style="margin-left:6px;">${famLabel}</span>
               </div>
-              <button onclick="event.stopPropagation(); toggleBotSlot('${b.bot_id}')" class="text-[10px] font-semibold px-2 py-0.5 rounded border mono cursor-pointer ${badgeCls}">
-                ${badgeTxt}
-              </button>
+              <div style="display:flex; align-items:center; gap:8px;">
+                <span class="num" style="font-weight:600;">${fmtMoney(b.live_price)}</span>
+                <button onclick="event.stopPropagation(); toggleBotSlot('${b.bot_id}')" class="${tagCls}" style="cursor:pointer;">
+                  ${tagTxt}
+                </button>
+              </div>
             </div>
-            <div class="flex items-center justify-between mt-1.5 text-xs">
-              <span class="text-slate-300 font-medium">${b.strategy_name}</span>
-              <span class="mono text-cyan-300 font-semibold">${fmtMoney(b.live_price)}</span>
+            <div class="bot-row-stats num">
+              <span>Past test: <strong class="text-up">+${oos.net_return_pct}%</strong> (hold ${oos.bh_return_pct >= 0 ? '+' : ''}${oos.bh_return_pct}%)</span>
+              <span>Auto-off at <strong class="text-down">-${b.kill_dd_limit_pct}%</strong></span>
             </div>
-            <div class="flex items-center justify-between mt-1.5 text-[11px] text-slate-400 mono">
-              <span>OOS: <strong class="text-emerald-400">+${oos.net_return_pct}%</strong> (PF ${oos.profit_factor})</span>
-              <span>Kill DD: <strong class="text-rose-300">-${b.kill_dd_limit_pct}%</strong></span>
-            </div>
-            <div class="text-[11px] text-slate-400 mt-1 truncate">${b.live_headline || ''}</div>
+            <div class="bot-status-note">${cleanText(b.live_headline || '')}</div>
           </div>
         `;
       }).join('');
 
-      // Render Open Positions
+      // Open Positions
       const posList = p.positions || [];
-      document.getElementById('open-pos-pill').textContent = `${posList.length} active`;
+      document.getElementById('open-pos-pill').textContent = `${posList.length} open`;
       const posEl = document.getElementById('positions-list');
       if (!posList.length) {
-        posEl.innerHTML = '<div class="text-xs text-slate-400 py-2">No open paper positions right now — bots enter strictly on closed-candle signals at Next-Bar Open.</div>';
+        posEl.innerHTML = '<p class="empty-msg">No open trades right now. Bots only enter when a finished candle triggers all rules.</p>';
       } else {
         posEl.innerHTML = posList.map(pos => `
-          <div class="rounded-lg bg-slate-900/90 border border-slate-800 p-3 space-y-1.5">
-            <div class="flex items-center justify-between">
-              <span class="font-bold text-xs text-white mono">${pos.symbol} (${pos.timeframe}) · LONG</span>
-              <span class="font-bold text-xs mono ${pos.unrealized_pnl >= 0 ? 'text-emerald-400' : 'text-rose-400'}">${fmtSignedMoney(pos.unrealized_pnl)} (${pos.r_multiple}R)</span>
+          <div class="pos-box">
+            <div style="display:flex; justify-content:space-between; font-weight:600;" class="num">
+              <span>${pos.symbol} (${pos.timeframe})</span>
+              <span class="${pos.unrealized_pnl >= 0 ? 'text-up' : 'text-down'}">${fmtSignedMoney(pos.unrealized_pnl)}</span>
             </div>
-            <div class="flex items-center justify-between text-[11px] text-slate-400 mono">
-              <span>Entry: ${fmtMoney(pos.entry_price)}</span>
-              <span>Now: ${fmtMoney(pos.current_price)}</span>
-              <span>ATR Stop: <strong class="text-rose-400">${fmtMoney(pos.stop_loss)}</strong></span>
+            <div style="display:flex; justify-content:space-between; margin-top:5px; font-size:11px;" class="num text-sec">
+              <span>Bought ${fmtMoney(pos.entry_price)}</span>
+              <span>Stop ${fmtMoney(pos.stop_loss)}</span>
+              <span>Size ${fmtMoney(pos.notional_usd)}</span>
             </div>
-            <div class="flex items-center justify-between pt-1">
-              <span class="text-[11px] text-slate-500">${pos.strategy_name} · Size ${fmtMoney(pos.notional_usd)}</span>
-              <button onclick="closeBotPosition('${pos.bot_id}')" class="text-[11px] px-2 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/30 cursor-pointer">Close</button>
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-top:8px;">
+              <span style="font-size:11px;" class="text-sec">${pos.strategy_name}</span>
+              <button onclick="closeBotPosition('${pos.bot_id}')" class="btn" style="padding:3px 8px;">Close</button>
             </div>
           </div>
         `).join('');
       }
 
-      // Render Leaderboard
+      // 36-Bot Leaderboard
       renderLeaderboard(tSum.leaderboard || []);
 
-      // Render Event Log & Closed Trades
+      // Activity & Closed Trades
       const evEl = document.getElementById('events-panel');
       evEl.innerHTML = (state.event_log || []).map(ev => `
-        <div class="rounded-lg bg-slate-900/80 border border-slate-800/80 p-2.5">
-          <div class="flex items-center justify-between text-[10px] text-slate-400 mono">
-            <span class="text-cyan-300 font-semibold">${ev.category_plain}</span>
+        <div class="log-item">
+          <div class="log-meta num">
+            <span>${cleanText(ev.category_plain)}</span>
             <span>${ev.timestamp}</span>
           </div>
-          <p class="text-slate-200 mt-1 leading-relaxed">${ev.message}</p>
+          <div>${cleanText(ev.message)}</div>
         </div>
-      `).join('') || '<div class="text-slate-500">No events yet.</div>';
+      `).join('') || '<div class="log-item text-sec">No activity yet.</div>';
 
       const trBody = document.getElementById('trades-body');
       trBody.innerHTML = (p.trade_history || []).map(t => `
         <tr>
-          <td class="py-1.5 text-slate-200">${t.symbol} <span class="text-slate-500">${t.timeframe}</span></td>
-          <td class="py-1.5 text-right text-slate-300">$${Number(t.entry_price).toFixed(2)} -> $${Number(t.exit_price).toFixed(2)}</td>
-          <td class="py-1.5 text-right font-bold ${t.net_pnl >= 0 ? 'text-emerald-400' : 'text-rose-400'}">${fmtSignedMoney(t.net_pnl)}</td>
-          <td class="py-1.5 pl-2 text-slate-400 truncate max-w-[120px]" title="${t.reason_plain}">${t.reason}</td>
+          <td>${t.symbol} <span class="text-sec">${t.timeframe}</span></td>
+          <td class="align-right">$${Number(t.entry_price).toFixed(2)} to $${Number(t.exit_price).toFixed(2)}</td>
+          <td class="align-right ${t.net_pnl >= 0 ? 'text-up' : 'text-down'}" style="font-weight:600;">${fmtSignedMoney(t.net_pnl)}</td>
+          <td class="text-sec" style="font-family:'IBM Plex Sans',sans-serif;">${cleanText(t.reason_plain || t.reason)}</td>
         </tr>
-      `).join('') || '<tr><td colspan="4" class="py-3 text-slate-500 text-center">No closed paper trades yet.</td></tr>';
+      `).join('') || '<tr><td colspan="4" class="text-sec" style="text-align:center; padding:14px;">No closed trades yet.</td></tr>';
     }
 
     function renderLeaderboard(rows) {
@@ -613,24 +1210,37 @@
       tbody.innerHTML = filtered.map(r => {
         const isSel = appState && appState.selected_bot_id === r.bot_id;
         const badge = r.graduated
-          ? (r.selected_for_incubation
-              ? '<span class="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 text-[10px]">ROSTER</span>'
-              : '<span class="px-1.5 py-0.5 rounded bg-cyan-500/15 text-cyan-300 text-[10px]">PASS</span>')
-          : '<span class="px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-300 text-[10px]">REJECT</span>';
+          ? (r.selected_for_incubation ? '<span class="tag tag-pass">Active</span>' : '<span class="tag tag-pass">Passed</span>')
+          : '<span class="tag tag-fail">Rejected</span>';
         return `
-          <tr onclick="selectBot('${r.bot_id}')" class="cursor-pointer hover:bg-slate-800/60 ${isSel ? 'bg-slate-800/80' : ''}">
-            <td class="py-2 px-2">${badge}</td>
-            <td class="py-2 px-2 font-semibold text-white">${r.symbol} <span class="text-slate-400">${r.timeframe}</span></td>
-            <td class="py-2 px-2 text-slate-300">${r.strategy_name}</td>
-            <td class="py-2 px-2 text-right font-semibold ${r.oos_return_pct >= 0 ? 'text-emerald-400' : 'text-rose-400'}">${r.oos_return_pct >= 0 ? '+' : ''}${r.oos_return_pct}%</td>
-            <td class="py-2 px-2 text-right ${r.bh_return_pct >= 0 ? 'text-slate-300' : 'text-rose-400'}">${r.bh_return_pct >= 0 ? '+' : ''}${r.bh_return_pct}%</td>
-            <td class="py-2 px-2 text-right text-slate-300">${r.oos_max_dd_pct}%</td>
-            <td class="py-2 px-2 text-right text-slate-200">${Number(r.oos_pf).toFixed(2)}</td>
-            <td class="py-2 px-2 text-center text-cyan-300">${r.wf_pass_str}</td>
-            <td class="py-2 px-2 text-slate-400 font-sans text-[11px] max-w-[260px] truncate" title="${r.verdict_plain}">${r.verdict_plain}</td>
+          <tr onclick="selectBot('${r.bot_id}')" class="clickable-row ${isSel ? 'selected-row' : ''}">
+            <td>${badge}</td>
+            <td style="font-weight:600;">${r.symbol} <span class="text-sec">${r.timeframe}</span></td>
+            <td style="font-family:'IBM Plex Sans',sans-serif;">${r.strategy_name}</td>
+            <td class="align-right ${r.oos_return_pct >= 0 ? 'text-up' : 'text-down'}" style="font-weight:600;">${r.oos_return_pct >= 0 ? '+' : ''}${r.oos_return_pct}%</td>
+            <td class="align-right ${r.bh_return_pct >= 0 ? '' : 'text-down'}">${r.bh_return_pct >= 0 ? '+' : ''}${r.bh_return_pct}%</td>
+            <td class="align-right">${r.oos_max_dd_pct}%</td>
+            <td class="align-right">${Number(r.oos_pf).toFixed(2)}</td>
+            <td>${r.wf_pass_str}</td>
+            <td class="text-sec" style="font-family:'IBM Plex Sans',sans-serif; max-width:260px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${cleanText(r.verdict_plain)}">${cleanText(r.verdict_plain)}</td>
           </tr>
         `;
       }).join('');
+    }
+
+    function setResearchTab(tab) {
+      const isCurve = (tab === 'curve');
+      document.getElementById('research-curve-panel').classList.toggle('hidden', !isCurve);
+      document.getElementById('research-table-panel').classList.toggle('hidden', isCurve);
+      document.getElementById('curve-controls').classList.toggle('hidden', !isCurve);
+      document.getElementById('table-controls').classList.toggle('hidden', isCurve);
+      document.getElementById('view-tab-curve').classList.toggle('active', isCurve);
+      document.getElementById('view-tab-table').classList.toggle('active', !isCurve);
+      if (isCurve && oosChart) {
+        const oEl = document.getElementById('oos-chart');
+        if (oEl.clientWidth > 0) oosChart.applyOptions({ width: oEl.clientWidth });
+        oosChart.timeScale().fitContent();
+      }
     }
 
     async function selectBot(botId) {
@@ -649,7 +1259,7 @@
       });
       const data = await r.json();
       if (data.state) renderState(data.state, false);
-      notyf.success(`Updated bot slot ${botId}`);
+      showToast('Updated bot status');
     }
 
     async function toggleAutonomous() {
@@ -671,7 +1281,7 @@
       });
       const data = await r.json();
       if (data.state) renderState(data.state, false);
-      notyf.success(`Risk Profile set to ${profile}`);
+      showToast('Saved risk setting');
     }
 
     async function manualTestEntry() {
@@ -681,8 +1291,7 @@
         body: JSON.stringify({ bot_id: botId }),
       });
       const data = await r.json();
-      if (data.status === 'executed') notyf.success('Opened test paper position with ATR stop!');
-      else notyf.error(data.message || 'Entry blocked');
+      showToast(data.status === 'executed' ? 'Placed test paper buy' : (data.message || 'Trade blocked'));
       const full = await (await fetch('/api/state')).json();
       renderState(full, true);
     }
@@ -698,52 +1307,44 @@
         body: JSON.stringify({ bot_id: botId }),
       });
       const data = await r.json();
-      if (data.status === 'closed') notyf.success('Closed paper position');
-      else notyf.error('No open position on this bot');
+      showToast(data.status === 'closed' ? 'Closed paper trade' : 'No open trade on this bot');
       const full = await (await fetch('/api/state')).json();
       renderState(full, true);
     }
 
     async function rerunTournament() {
       const btn = document.getElementById('rerun-btn');
-      btn.textContent = 'Running 36-Bot Lab...';
+      btn.textContent = 'Testing 36 bots...';
       btn.disabled = true;
       try {
         const r = await fetch('/api/rerun-tournament', { method: 'POST' });
         const data = await r.json();
         if (data.state) renderState(data.state, true);
-        notyf.success('Completed 70/30 OOS + Walk-Forward Tournament!');
+        showToast('Finished 5-year test');
       } finally {
-        btn.textContent = 'Re-Run 70/30 Lab';
+        btn.textContent = 'Re-run 5-year test';
         btn.disabled = false;
       }
     }
 
     async function resetPortfolio() {
-      const r = await fetch('/api/reset-portfolio', { method: 'POST' });
-      const state = await r.json();
+      await fetch('/api/reset-portfolio', { method: 'POST' });
       const full = await (await fetch('/api/state')).json();
       renderState(full, true);
-      notyf.success('Reset paper wallet to $1,000.00');
+      showToast('Reset paper wallet to $1,000.00');
     }
 
     function setOosChartMode(mode) {
       oosChartMode = mode;
-      document.getElementById('oos-mode-combined').className = mode === 'combined'
-        ? 'px-2.5 py-1 rounded text-xs font-semibold bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 cursor-pointer'
-        : 'px-2.5 py-1 rounded text-xs font-semibold bg-slate-900 text-slate-400 border border-slate-700 cursor-pointer';
-      document.getElementById('oos-mode-single').className = mode === 'single'
-        ? 'px-2.5 py-1 rounded text-xs font-semibold bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 cursor-pointer'
-        : 'px-2.5 py-1 rounded text-xs font-semibold bg-slate-900 text-slate-400 border border-slate-700 cursor-pointer';
+      document.getElementById('oos-mode-combined').classList.toggle('active', mode === 'combined');
+      document.getElementById('oos-mode-single').classList.toggle('active', mode === 'single');
       renderOosChart();
     }
 
     function setTableFilter(flt) {
       tableFilter = flt;
       for (const k of ['grad', 'all', 'rej']) {
-        document.getElementById(`flt-${k}`).className = (k === flt)
-          ? 'px-2.5 py-1 rounded text-xs font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 cursor-pointer'
-          : 'px-2.5 py-1 rounded text-xs font-semibold bg-slate-900 text-slate-400 border border-slate-700 cursor-pointer';
+        document.getElementById(`flt-${k}`).classList.toggle('active', k === flt);
       }
       if (appState && appState.tournament_summary) renderLeaderboard(appState.tournament_summary.leaderboard || []);
     }
@@ -752,12 +1353,8 @@
       const isEv = (tab === 'events');
       document.getElementById('events-panel').classList.toggle('hidden', !isEv);
       document.getElementById('trades-panel').classList.toggle('hidden', isEv);
-      document.getElementById('tab-events').className = isEv
-        ? 'px-2.5 py-1 rounded text-xs font-semibold bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 cursor-pointer'
-        : 'px-2.5 py-1 rounded text-xs font-semibold bg-slate-900 text-slate-400 border border-slate-700 cursor-pointer';
-      document.getElementById('tab-trades').className = !isEv
-        ? 'px-2.5 py-1 rounded text-xs font-semibold bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 cursor-pointer'
-        : 'px-2.5 py-1 rounded text-xs font-semibold bg-slate-900 text-slate-400 border border-slate-700 cursor-pointer';
+      document.getElementById('tab-events').classList.toggle('active', isEv);
+      document.getElementById('tab-trades').classList.toggle('active', !isEv);
     }
 
     async function boot() {
@@ -766,13 +1363,15 @@
       const fullState = await res.json();
       renderState(fullState, true);
 
-      const es = new EventSource('/api/stream');
-      es.onmessage = (evt) => {
-        try {
-          const snap = JSON.parse(evt.data);
-          renderState(snap, false);
-        } catch (_) {}
-      };
+      if (!window.location.search.includes('nosse=1')) {
+        const es = new EventSource('/api/stream');
+        es.onmessage = (evt) => {
+          try {
+            const snap = JSON.parse(evt.data);
+            renderState(snap, false);
+          } catch (_) {}
+        };
+      }
     }
 
     boot();

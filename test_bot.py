@@ -194,8 +194,7 @@ def test_fastapi_endpoints_and_dashboard(tmp_path):
         with TestClient(app) as client:
             r_home = client.get("/")
             assert r_home.status_code == 200
-            assert "QUANT INCUBATION LAB" in r_home.text
-            assert "ZERO LIVE LLM" in r_home.text
+            assert "Paper Trading Desk" in r_home.text
 
             r_state = client.get("/api/state")
             assert r_state.status_code == 200

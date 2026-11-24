@@ -49,7 +49,7 @@ class QuantIncubationDaemon:
         self.running = False
         self.keep_awake_active = True
         self.ws_connected = False
-        self.feed_source = "INITIALIZING"
+        self.feed_source = "Starting up..."
         self.reconnect_count = 0
         self.tick_count = 0
         self.started_at_ts = time.time()
@@ -119,8 +119,8 @@ class QuantIncubationDaemon:
         comb = rep.get("combined_roster_oos", {})
         self.log_event(
             "TOURNAMENT",
-            f"Loaded {len(self.roster)} graduated bots ({rep.get('total_graduated', 0)}/{rep.get('total_tested', 0)} passed 70/30 OOS + Walk-Forward). "
-            f"Combined OOS: {comb.get('net_return_pct', 0):+.2f}% ({comb.get('max_drawdown_pct', 0):.2f}% DD) vs Buy & Hold {comb.get('bh_basket_return_pct', 0):+.2f}%.",
+            f"Loaded {len(self.roster)} active bots ({rep.get('total_graduated', 0)} of {rep.get('total_tested', 0)} passed the 5-year test). "
+            f"Combined result: {comb.get('net_return_pct', 0):+.2f}% (max drop {comb.get('max_drawdown_pct', 0):.2f}%) vs {comb.get('bh_basket_return_pct', 0):+.2f}% holding.",
         )
 
     def refresh_all_bot_statuses(self, execute_live: bool = True) -> None:
@@ -182,14 +182,14 @@ class QuantIncubationDaemon:
             sign = "+" if closed_rec["net_pnl"] >= 0 else ""
             self.log_event(
                 "RISK",
-                f"[{sym} · {strat_name}] Exited @ ${closed_rec['exit_price']:,.2f} ({closed_rec['reason_plain']}): {sign}${closed_rec['net_pnl']:.2f} net.",
+                f"{sym} ({strat_name}) closed at ${closed_rec['exit_price']:,.2f} ({closed_rec['reason_plain']}): {sign}${closed_rec['net_pnl']:.2f} net.",
                 bot_id=bid,
             )
             st = self.portfolio.bot_stats.get(bid, {})
             if st.get("quarantined"):
                 self.log_event(
                     "KILL_SWITCH",
-                    f"[{sym} · {strat_name}] QUARANTINED automatically: {st.get('quarantine_reason')}",
+                    f"{sym} ({strat_name}) turned off automatically: {st.get('quarantine_reason')}",
                     bot_id=bid,
                 )
 
@@ -200,7 +200,7 @@ class QuantIncubationDaemon:
             self.acted_signal_bars[bid] = eval_bar_t
             self.log_event(
                 "EXECUTION",
-                f"[{sym} · {strat_name}] Closed-bar entry confirmed — queued for Next-Bar Open execution.",
+                f"{sym} ({strat_name}) buy signal confirmed on closed candle. Waiting for next open.",
                 bot_id=bid,
             )
 
@@ -428,8 +428,7 @@ class QuantIncubationDaemon:
                     close_timeout=5,
                 ) as ws:
                     self.ws_connected = True
-                    host = base_ws.split("//")[1].split("/")[0]
-                    self.feed_source = f"LIVE BINANCE ({host}) + YAHOO EQUITIES"
+                    self.feed_source = "Live Binance + Yahoo Stocks"
                     backoff = config.WS_BACKOFF_INITIAL
 
                     while self.running:
@@ -447,7 +446,7 @@ class QuantIncubationDaemon:
                 self.ws_connected = False
                 self.reconnect_count += 1
                 ep_idx += 1
-                self.feed_source = f"WS RECONNECTING (waiting {backoff:.0f}s — zero fake ticks)"
+                self.feed_source = f"Reconnecting stream (retry in {backoff:.0f}s)"
                 await asyncio.sleep(backoff)
                 backoff = min(config.WS_BACKOFF_MAX, backoff * 2.0)
 
