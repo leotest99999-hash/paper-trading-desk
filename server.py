@@ -11,7 +11,7 @@ from typing import Any, Dict, Optional
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -61,6 +61,36 @@ app.add_middleware(
 
 config.STATIC_DIR.mkdir(parents=True, exist_ok=True)
 app.mount("/static", StaticFiles(directory=str(config.STATIC_DIR)), name="static")
+
+PROTECTED_MUTATION_PATHS = {
+    "/api/toggle-bot",
+    "/api/toggle-autonomous",
+    "/api/toggle-keep-awake",
+    "/api/risk-profile",
+    "/api/test-entry",
+    "/api/close-position",
+    "/api/rerun-tournament",
+    "/api/reset-portfolio",
+    "/api/discord-webhook",
+    "/api/test-discord",
+}
+
+
+@app.middleware("http")
+async def admin_pin_guard(request: Request, call_next):
+    if config.ADMIN_PIN and request.method == "POST" and request.url.path in PROTECTED_MUTATION_PATHS:
+        supplied = (request.headers.get("X-Admin-Pin") or "").strip()
+        if supplied != config.ADMIN_PIN:
+            return JSONResponse(
+                status_code=401,
+                content={"status": "unauthorized", "message": "Enter your Admin PIN to change settings."},
+            )
+    return await call_next(request)
+
+
+@app.get("/api/health")
+async def health_check() -> Dict[str, Any]:
+    return {"ok": True, "bots": len(bot_instance.roster)}
 
 
 @app.get("/", response_class=HTMLResponse)

@@ -1343,53 +1343,62 @@
       }
     }
 
-    async function selectBot(botId) {
-      const r = await fetch('/api/select-bot', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ bot_id: botId }),
+    async function apiPost(path, bodyObj) {
+      let pin = localStorage.getItem('ptd_admin_pin') || '';
+      const makeReq = (p) => fetch(path, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(p ? { 'X-Admin-Pin': p } : {}),
+        },
+        body: bodyObj !== undefined ? JSON.stringify(bodyObj) : undefined,
       });
+
+      let r = await makeReq(pin);
+      if (r.status === 401) {
+        const entered = window.prompt('Cloud safety lock: enter your Admin PIN to change settings:') || '';
+        if (!entered) return r;
+        localStorage.setItem('ptd_admin_pin', entered.trim());
+        r = await makeReq(entered.trim());
+      }
+      return r;
+    }
+
+    async function selectBot(botId) {
+      const r = await apiPost('/api/select-bot', { bot_id: botId });
       const data = await r.json();
       if (data.state) renderState(data.state, true);
     }
 
     async function toggleBotSlot(botId) {
-      const r = await fetch('/api/toggle-bot', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ bot_id: botId }),
-      });
+      const r = await apiPost('/api/toggle-bot', { bot_id: botId });
       const data = await r.json();
       if (data.state) renderState(data.state, false);
-      showToast('Updated bot status');
+      showToast(data.message || 'Updated bot status');
     }
 
     async function toggleAutonomous() {
-      const r = await fetch('/api/toggle-autonomous', { method: 'POST' });
+      const r = await apiPost('/api/toggle-autonomous');
       const data = await r.json();
       if (data.state) renderState(data.state, false);
     }
 
     async function toggleKeepAwake() {
-      const r = await fetch('/api/toggle-keep-awake', { method: 'POST' });
+      const r = await apiPost('/api/toggle-keep-awake');
       const data = await r.json();
       if (data.state) renderState(data.state, false);
     }
 
     async function changeRiskProfile(profile) {
-      const r = await fetch('/api/risk-profile', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ profile }),
-      });
+      const r = await apiPost('/api/risk-profile', { profile });
       const data = await r.json();
       if (data.state) renderState(data.state, false);
-      showToast('Saved risk setting');
+      showToast(data.message || 'Saved risk setting');
     }
 
     async function manualTestEntry() {
       const botId = appState ? appState.selected_bot_id : null;
-      const r = await fetch('/api/test-entry', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ bot_id: botId }),
-      });
+      const r = await apiPost('/api/test-entry', { bot_id: botId });
       const data = await r.json();
       showToast(data.status === 'executed' ? 'Placed test paper buy' : (data.message || 'Trade blocked'));
       const full = await (await fetch('/api/state')).json();
@@ -1402,12 +1411,9 @@
     }
 
     async function closeBotPosition(botId) {
-      const r = await fetch('/api/close-position', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ bot_id: botId }),
-      });
+      const r = await apiPost('/api/close-position', { bot_id: botId });
       const data = await r.json();
-      showToast(data.status === 'closed' ? 'Closed paper trade' : 'No open trade on this bot');
+      showToast(data.status === 'closed' ? 'Closed paper trade' : (data.message || 'No open trade on this bot'));
       const full = await (await fetch('/api/state')).json();
       renderState(full, true);
     }
@@ -1417,10 +1423,10 @@
       btn.textContent = 'Testing 90 bots...';
       btn.disabled = true;
       try {
-        const r = await fetch('/api/rerun-tournament', { method: 'POST' });
+        const r = await apiPost('/api/rerun-tournament');
         const data = await r.json();
         if (data.state) renderState(data.state, true);
-        showToast('Finished 90-bot test');
+        showToast(data.message || 'Finished 90-bot test');
       } finally {
         btn.textContent = 'Re-test 90 bots';
         btn.disabled = false;
@@ -1441,11 +1447,7 @@
 
     async function saveDiscordWebhook() {
       const val = document.getElementById('discord-input').value.trim();
-      const r = await fetch('/api/discord-webhook', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ webhook_url: val }),
-      });
+      const r = await apiPost('/api/discord-webhook', { webhook_url: val });
       const data = await r.json();
       if (data.state) renderState(data.state, false);
       if (data.status === 'ok') {
@@ -1455,13 +1457,14 @@
     }
 
     async function testDiscordAlert() {
-      const r = await fetch('/api/test-discord', { method: 'POST' });
+      const r = await apiPost('/api/test-discord');
       const data = await r.json();
       showToast(data.status === 'sent' ? 'Sent test message to Discord' : (data.message || 'Discord not connected'));
     }
 
     async function resetPortfolio() {
-      await fetch('/api/reset-portfolio', { method: 'POST' });
+      const r = await apiPost('/api/reset-portfolio');
+      if (r.status === 401) return;
       const full = await (await fetch('/api/state')).json();
       renderState(full, true);
       showToast('Reset paper wallet to $1,000.00');

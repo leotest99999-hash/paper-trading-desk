@@ -23,6 +23,7 @@ RESEARCH_FILE = BASE_DIR / "research_results.json"
 HOST = os.getenv("HOST", "127.0.0.1")
 PORT = int(os.getenv("PORT", "8000"))
 DISCORD_WEBHOOK_URL = os.getenv("DISCORD_WEBHOOK_URL", "").strip()
+ADMIN_PIN = os.getenv("ADMIN_PIN", "").strip()
 
 
 @dataclass(frozen=True)
