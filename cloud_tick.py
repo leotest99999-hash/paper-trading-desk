@@ -52,13 +52,24 @@ def run_cloud_cycle(send_startup_ping: bool = False) -> None:
     daemon.feed_source = "24/7 Cloud Cron (Binance + Yahoo)"
     daemon.ws_connected = True
     daemon.keep_awake_active = False
+    # In short-lived GitHub Actions runs, send Discord alerts synchronously so nothing drops on exit
+    daemon.notifier.notify_async = daemon.notifier.send_sync
 
     # Restore previous cloud tick memory BEFORE running live bar check
     daemon.pending_next_open = {str(k): int(v) for k, v in rt.get("pending_next_open", {}).items()}
     daemon.acted_signal_bars = {str(k): int(v) for k, v in rt.get("acted_signal_bars", {}).items()}
     daemon.last_daily_recap_day = str(rt.get("last_daily_recap_day", ""))
     if rt.get("event_log"):
-        daemon.event_log = list(rt["event_log"])[:60]
+        # Deduplicate repeated startup "Loaded 8 active bots" entries from earlier runs
+        seen_tourn = False
+        cleaned_logs = []
+        for ev in list(rt["event_log"])[:60]:
+            if ev.get("category") == "TOURNAMENT":
+                if seen_tourn:
+                    continue
+                seen_tourn = True
+            cleaned_logs.append(ev)
+        daemon.event_log = cleaned_logs
 
     is_first_cloud_boot = not bool(daemon.acted_signal_bars)
     prev_logs = list(daemon.event_log)

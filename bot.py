@@ -420,11 +420,27 @@ class QuantIncubationDaemon:
 
         snap = self.get_state_snapshot(include_candles=False)
         port = snap["portfolio"]
+        trades = int(port.get("total_trades", 0))
+        pnl_pct = float(port.get("total_pnl_pct", 0.0))
+        pf = float(port.get("profit_factor", 0.0))
+        dd_abs = abs(float(port.get("drawdown_from_peak_pct", 0.0)))
+        if port.get("global_kill_switch_tripped") or dd_abs >= 10.0:
+            grade = "FAILED (safety brake hit — do not use real cash)"
+        elif trades < 8:
+            grade = f"STILL TESTING ({trades}/8 closed trades needed)"
+        elif pnl_pct > 0 and pf >= 1.2:
+            grade = "PASSED PAPER TEST (steady live profit)"
+        elif pnl_pct < 0:
+            grade = "FAILED (losing money live — do not use real cash)"
+        else:
+            grade = "MIXED (keep paper testing longer)"
+
         sorted_r = sorted(snap.get("roster", []), key=lambda x: x.get("readiness_pct", 0.0), reverse=True)
         top_two = ", ".join(f"{b['symbol']} {b['timeframe']} ({b.get('live_headline', '')})" for b in sorted_r[:2])
         summary_msg = (
-            f"Paper Balance: **${port['total_equity']:,.2f}** ({port['total_pnl_pct']:+.2f}%) | "
-            f"Open Trades: **{port['open_positions_count']}** | Closed Trades: **{port['total_trades']}**\n"
+            f"Paper Balance: **${port['total_equity']:,.2f}** ({pnl_pct:+.2f}%) | "
+            f"Open Trades: **{port['open_positions_count']}** | Closed Trades: **{trades}**\n"
+            f"Test Grade: **{grade}**\n"
             f"Closest to buying: {top_two}"
         )
         self.notifier.notify_async(f"Daily 19:00 Desk Recap ({today_str})", summary_msg)

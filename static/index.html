@@ -690,33 +690,35 @@
     </div>
 
     <div class="controls-group">
+      <span id="cloud-mode-badge" class="tag tag-pass hidden">Live cloud view</span>
+
       <button onclick="toggleDrawer('guide')" class="btn">
         How this works
       </button>
 
-      <button id="discord-btn" onclick="toggleDrawer('discord')" class="btn">
+      <button id="discord-btn" onclick="toggleDrawer('discord')" class="btn local-only">
         Discord alerts: Off
       </button>
 
-      <button id="keep-awake-btn" onclick="toggleKeepAwake()" class="btn" title="Prevents Windows from sleeping while bots watch the market">
+      <button id="keep-awake-btn" onclick="toggleKeepAwake()" class="btn local-only" title="Prevents Windows from sleeping while bots watch the market">
         Keep PC awake: On
       </button>
 
-      <select id="risk-select" onchange="changeRiskProfile(this.value)" class="ctrl-select" aria-label="Risk per trade">
+      <select id="risk-select" onchange="changeRiskProfile(this.value)" class="ctrl-select local-only" aria-label="Risk per trade">
         <option value="SAFE">Low risk ($5/trade)</option>
         <option value="BALANCED" selected>Normal risk ($10/trade)</option>
         <option value="ACTIVE">Higher risk ($15/trade)</option>
       </select>
 
-      <button id="autopilot-btn" onclick="toggleAutonomous()" class="btn btn-active-state">
+      <button id="autopilot-btn" onclick="toggleAutonomous()" class="btn btn-active-state local-only">
         Auto-trade: On
       </button>
 
-      <button id="rerun-btn" onclick="rerunTournament()" class="btn">
+      <button id="rerun-btn" onclick="rerunTournament()" class="btn local-only">
         Re-test 90 bots
       </button>
 
-      <button onclick="resetPortfolio()" class="btn">
+      <button id="reset-btn" onclick="resetPortfolio()" class="btn local-only">
         Reset $1,000
       </button>
     </div>
@@ -793,8 +795,8 @@
 
     <div class="metric-cell">
       <div class="metric-header">
-        <span>Live paper trades</span>
-        <span id="open-slots-badge" class="num">0 of 4 slots used</span>
+        <span>Paper test grade</span>
+        <span id="test-grade-badge" class="tag">Testing (0/8 trades)</span>
       </div>
       <div class="metric-main">
         <span id="kpi-winrate" class="metric-value num">0.0%</span>
@@ -802,7 +804,8 @@
       </div>
       <div class="metric-sub num">
         <span>Closed trades: <strong id="kpi-trades">0</strong></span>
-        <span>Fees paid: <strong id="kpi-fees">$0.00</strong></span>
+        <span id="open-slots-badge">0 of 5 slots used</span>
+        <span id="kpi-fees" class="hidden">$0.00</span>
       </div>
     </div>
   </section>
@@ -824,7 +827,7 @@
             </div>
             <p id="sel-headline" class="pane-subtitle">Checking latest finished candle...</p>
           </div>
-          <div style="display:flex; gap:8px;">
+          <div class="local-only" style="display:flex; gap:8px;">
             <button onclick="manualTestEntry()" class="btn btn-primary">Place test buy</button>
             <button onclick="closeSelectedPosition()" class="btn">Close trade</button>
           </div>
@@ -1098,10 +1101,15 @@
       const tSum = state.tournament_summary || {};
       const comb = tSum.combined_roster_oos || {};
 
+      const isCloudStatic = !!state.cloud_static_mode;
       document.getElementById('feed-source').textContent = cleanText(state.feed_source || 'Connected');
-      document.getElementById('uptime-pill').textContent = `Uptime ${state.uptime_formatted || '00h 00m 00s'}`;
+      document.getElementById('uptime-pill').textContent = isCloudStatic
+        ? `Updated ${state.timestamp || 'just now'}`
+        : `Uptime ${state.uptime_formatted || '00h 00m 00s'}`;
       document.getElementById('last-update').textContent = state.timestamp || '00:00:00 UTC';
       document.getElementById('ws-dot').className = state.ws_connected ? 'dot' : 'dot offline';
+      document.getElementById('cloud-mode-badge').classList.toggle('hidden', !isCloudStatic);
+      document.querySelectorAll('.local-only').forEach(el => el.classList.toggle('hidden', isCloudStatic));
 
       document.getElementById('keep-awake-btn').textContent = `Keep PC awake: ${state.keep_awake_active ? 'On' : 'Off'}`;
       const discBtn = document.getElementById('discord-btn');
@@ -1158,11 +1166,32 @@
       document.getElementById('kpi-oos-dd').textContent = `${comb.max_drawdown_pct || 0}%`;
       document.getElementById('kpi-bh-dd').textContent = `${comb.bh_basket_max_dd_pct || 0}%`;
 
-      document.getElementById('open-slots-badge').textContent = `${p.open_positions_count || 0} of ${p.max_open_positions || 4} slots used`;
+      document.getElementById('open-slots-badge').textContent = `${p.open_positions_count || 0} of ${p.max_open_positions || 5} slots used`;
       document.getElementById('kpi-winrate').textContent = `${p.win_rate || 0}%`;
       document.getElementById('kpi-pf').textContent = Number(p.profit_factor || 0).toFixed(2);
       document.getElementById('kpi-trades').textContent = p.total_trades || 0;
       document.getElementById('kpi-fees').textContent = fmtMoney(p.total_fees_paid);
+
+      const gradeEl = document.getElementById('test-grade-badge');
+      const totalTrades = Number(p.total_trades || 0);
+      const totalPnlPct = Number(p.total_pnl_pct || 0);
+      const profitFactor = Number(p.profit_factor || 0);
+      if (p.global_kill_switch_tripped || ddAbs >= 10.0) {
+        gradeEl.textContent = 'Failed: keep off real cash';
+        gradeEl.className = 'tag tag-fail';
+      } else if (totalTrades < 8) {
+        gradeEl.textContent = `Testing (${totalTrades}/8 trades)`;
+        gradeEl.className = 'tag';
+      } else if (totalPnlPct > 0 && profitFactor >= 1.2) {
+        gradeEl.textContent = 'Passed paper test';
+        gradeEl.className = 'tag tag-pass';
+      } else if (totalPnlPct < 0) {
+        gradeEl.textContent = 'Failed: keep off real cash';
+        gradeEl.className = 'tag tag-fail';
+      } else {
+        gradeEl.textContent = 'Mixed: keep testing';
+        gradeEl.className = 'tag';
+      }
 
       // Selected Bot Details
       const sel = state.selected_bot;
