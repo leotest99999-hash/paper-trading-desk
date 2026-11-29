@@ -61,12 +61,14 @@ def run_cloud_cycle(send_startup_ping: bool = False) -> None:
         daemon.event_log = list(rt["event_log"])[:60]
 
     is_first_cloud_boot = not bool(daemon.acted_signal_bars)
+    prev_logs = list(daemon.event_log)
     daemon.initialize_lab(force_retournament=False)
+    if not is_first_cloud_boot and prev_logs:
+        # Keep existing activity log clean instead of repeating "Loaded 8 active bots" every cloud tick
+        daemon.event_log = prev_logs
 
     if not is_first_cloud_boot:
         # Force fresh candle fetch on active roster symbols and execute live bar rules!
-        for b in daemon.roster:
-            df = config.DATA_DIR  # ensure dir exists
         import data_vault
         for b in daemon.roster:
             sym, tf = b["symbol"], b["timeframe"]
@@ -82,7 +84,8 @@ def run_cloud_cycle(send_startup_ping: bool = False) -> None:
         daemon.notifier.send_sync(
             "24/7 Cloud Bot Deployed",
             f"Your 8-bot Paper Trading Desk is now running 24/7 in the cloud ($0, PC can stay off).\n"
-            f"Live Dashboard: https://leotest999-paper-trading-desk.hf.space\n"
+            f"Live Dashboard: https://leotest999-paper-trading-desk.static.hf.space\n"
+            f"Space Page: https://huggingface.co/spaces/leotest999/paper-trading-desk\n"
             f"Current Paper Balance: **${eq:,.2f}**",
         )
 
