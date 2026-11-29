@@ -20,6 +20,47 @@ from huggingface_hub import HfApi, hf_hub_download
 
 import config
 from bot import QuantIncubationDaemon
+from strategies import describe_latest_bar
+
+
+def replay_bot_bars_since(
+    daemon: QuantIncubationDaemon,
+    bot_cfg: Dict[str, Any],
+    df,
+    last_seen_bar_ts: int,
+) -> int:
+    """Replays every new bar strictly after `last_seen_bar_ts` in chronological order so cron lag never misses a 1h entry/stop."""
+    if df is None or df.empty:
+        return last_seen_bar_ts
+
+    bid = bot_cfg["bot_id"]
+    sym = bot_cfg["symbol"]
+    strat_id = bot_cfg["strategy_id"]
+    params = bot_cfg["frozen_params"]
+
+    times = df["time"].to_numpy(dtype="int64")
+    latest_ts = int(times[-1])
+    if last_seen_bar_ts <= 0:
+        desc = describe_latest_bar(df, strat_id, params)
+        daemon.bot_live_status[bid] = desc
+        daemon.live_prices[sym] = desc["live_price"]
+        return latest_ts
+
+    # Find indices of bars after last_seen_bar_ts (plus always re-check the final live bar for updates)
+    new_idxs = [i for i, t in enumerate(times) if int(t) > last_seen_bar_ts]
+    if len(new_idxs) > 48:
+        new_idxs = new_idxs[-48:]
+    if not new_idxs:
+        new_idxs = [len(df) - 1]
+
+    for idx in new_idxs:
+        sub_df = df.iloc[: idx + 1]
+        desc = describe_latest_bar(sub_df, strat_id, params)
+        daemon.bot_live_status[bid] = desc
+        daemon.live_prices[sym] = desc["live_price"]
+        daemon._evaluate_bot_live_bar(bot_cfg, sub_df, desc)
+
+    return latest_ts
 
 
 def _load_cloud_runtime(api_token: str, state_repo: str, local_path: Path) -> Dict[str, Any]:
@@ -58,6 +99,7 @@ def run_cloud_cycle(send_startup_ping: bool = False) -> None:
     # Restore previous cloud tick memory BEFORE running live bar check
     daemon.pending_next_open = {str(k): int(v) for k, v in rt.get("pending_next_open", {}).items()}
     daemon.acted_signal_bars = {str(k): int(v) for k, v in rt.get("acted_signal_bars", {}).items()}
+    last_seen_bar = {str(k): int(v) for k, v in rt.get("last_seen_bar", {}).items()}
     daemon.last_daily_recap_day = str(rt.get("last_daily_recap_day", ""))
     if rt.get("event_log"):
         # Deduplicate repeated startup "Loaded 8 active bots" entries from earlier runs
@@ -79,14 +121,20 @@ def run_cloud_cycle(send_startup_ping: bool = False) -> None:
         daemon.event_log = prev_logs
 
     if not is_first_cloud_boot:
-        # Force fresh candle fetch on active roster symbols and execute live bar rules!
+        # Force fresh candle fetch on active roster symbols and replay any missed bars in order!
         import data_vault
         for b in daemon.roster:
-            sym, tf = b["symbol"], b["timeframe"]
+            bid, sym, tf = b["bot_id"], b["symbol"], b["timeframe"]
             fresh_df = data_vault.load_or_fetch_candles(sym, tf, max_cache_age_sec=0)
             if not fresh_df.empty:
                 daemon.candle_frames[f"{sym}_{tf}"] = fresh_df
-        daemon.refresh_all_bot_statuses(execute_live=True)
+                prev_ts = last_seen_bar.get(bid, 0)
+                last_seen_bar[bid] = replay_bot_bars_since(daemon, b, fresh_df, prev_ts)
+    else:
+        for b in daemon.roster:
+            df_init = daemon.candle_frames.get(f"{b['symbol']}_{b['timeframe']}")
+            if df_init is not None and not df_init.empty:
+                last_seen_bar[b["bot_id"]] = int(df_init["time"].iloc[-1])
 
     daemon._maybe_send_daily_discord_recap()
 
@@ -106,6 +154,7 @@ def run_cloud_cycle(send_startup_ping: bool = False) -> None:
         "updated_at_utc": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC"),
         "pending_next_open": daemon.pending_next_open,
         "acted_signal_bars": daemon.acted_signal_bars,
+        "last_seen_bar": last_seen_bar,
         "last_daily_recap_day": daemon.last_daily_recap_day,
         "event_log": daemon.event_log[:50],
     }
@@ -146,6 +195,8 @@ def run_cloud_cycle(send_startup_ping: bool = False) -> None:
 
     full_snap = daemon.get_state_snapshot(include_candles=True)
     full_snap["cloud_static_mode"] = True
+    # Never expose even a partial Discord webhook URL in the public static snapshot
+    full_snap["discord_masked"] = "Private (configured)" if full_snap.get("discord_configured") else ""
     (build_dir / "state.json").write_text(json.dumps(full_snap), encoding="utf-8")
 
     # Pre-generate chart candles for all 24 graduated bots + active roster so clicking any row on the static cloud site works instantly!

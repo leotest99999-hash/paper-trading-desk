@@ -228,3 +228,40 @@ def test_fastapi_endpoints_and_dashboard(tmp_path):
     finally:
         bot_instance.portfolio.state_file = orig_state
         bot_instance.portfolio.reset()
+
+
+def test_cloud_catchup_replays_missed_bars_in_order(tmp_path):
+    """Audit test: if GitHub Actions cron lags by several hours, missed closed bars still fill at next-bar open."""
+    from bot import QuantIncubationDaemon
+    from cloud_tick import replay_bot_bars_since
+
+    df = _synthetic_trend_df(260)
+    sig = generate_signals(df, "donchian_trend", {"breakout_len": 20, "trail_atr": 3.0})
+    entry_indices = [i for i, v in enumerate(sig["entry_long"].to_numpy()) if v and i + 4 < len(df)]
+    assert entry_indices, "Synthetic trend should have at least one breakout bar"
+    sig_idx = entry_indices[0]
+
+    # Simulate cron waking up 4 bars AFTER the entry signal bar
+    df_late = df.iloc[: sig_idx + 5].copy().reset_index(drop=True)
+    last_seen = int(df_late["time"].iloc[sig_idx - 1])
+
+    daemon = QuantIncubationDaemon(auto_load_portfolio=False)
+    daemon.portfolio.state_file = tmp_path / "cloud_catchup_state.json"
+    bot_cfg = {
+        "bot_id": "META_1h_donchian_trend",
+        "symbol": "META",
+        "timeframe": "1h",
+        "strategy_id": "donchian_trend",
+        "strategy_name": "Breakout Trend Rider",
+        "strategy_family": "TREND",
+        "frozen_params": {"breakout_len": 20, "trail_atr": 3.0},
+        "kill_dd_limit_pct": 8.0,
+    }
+    daemon.portfolio.register_roster_bots([bot_cfg])
+
+    new_last = replay_bot_bars_since(daemon, bot_cfg, df_late, last_seen)
+    assert new_last == int(df_late["time"].iloc[-1])
+    # Position must have been opened (either still open or already closed via stop/exit) — never silently missed
+    opened_or_closed = (bot_cfg["bot_id"] in daemon.portfolio.positions) or (len(daemon.portfolio.trade_history) > 0)
+    assert opened_or_closed, "Delayed cloud cron missed an intermediate closed-bar entry signal"
+
